@@ -226,3 +226,6 @@ Upload repo ke GitHub (zip harus diekstrak dulu; folder `.github` ikut), lalu: t
 - **Jadwal Anime** (`#/schedule?s=anime`): halaman Jadwal kini punya pilihan Donghua | Anime; anime memakai `/schedule` root Anime.
 - Kalau ada endpoint yang ternyata beda bentuk, ubah `PATHS.anime` (`genres`, `genre`, `ongoing`, `completed`, `schedule`) di `js/api.js`.
 git add -A && git commit -m "google verify" && git push
+sed -i 's|<!-- Google Search Console:.*|&\n  <meta name="google-site-verification" content="3YyJVuiesrsCTh7ZgBymUjI5pjoDVQGo92y5HP7PoKw" />|' index.html && rm -f google333f41209e4c46bd.html && git add -A && git commit -m "verify google search console" && git push
+
+>
