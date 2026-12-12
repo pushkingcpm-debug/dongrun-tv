@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    { "source": "/sanka/:path*", "destination": "https://www.sankavollerei.web.id/anime/:path*" }
+  ],
+  "functions": {
+    "api/dl.js": { "maxDuration": 60 }
+  }
+}

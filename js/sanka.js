@@ -1,0 +1,370 @@
+/* DongRun — penormal respons SankaVollerei (https://www.sankavollerei.web.id/anime/).
+ * Dikongsi oleh klien (js/api.js, global `Sanka`) dan tools/export.js (require).
+ *
+ * Bentuk JSON sebenar bagi tiap endpoint tidak dijamin, jadi semuanya dibaca secara TOLERAN:
+ *  - senarai judul  : cari array objek yang nampak seperti judul (ada tajuk + slug) di mana-mana dalam respons
+ *  - detail         : tajuk/poster/sinopsis/genre/episod dengan banyak nama medan alternatif
+ *  - episode        : kumpul semua pautan video (stream/embed/iframe/server/...) dan pautan download
+ *  - jadwal         : {Senin:[...]} / [{day, items}] / bersarang
+ * Kalau satu endpoint ternyata guna nama medan lain, tambah di senarai alias bahagian ATAS fail ini sahaja.
+ */
+(function (root, factory) {
+  const m = factory();
+  if (typeof module === "object" && module.exports) module.exports = m; else root.Sanka = m;
+})(typeof self !== "undefined" ? self : this, function () {
+  // ---------- alias medan (ubah di sini kalau API guna nama lain) ----------
+  const A = {
+    slug: ["slug", "id", "endpoint", "genreId", "genre_id", "animeId", "anime_id", "donghuaId", "donghua_id", "episodeId", "episode_id", "link", "url", "href"],
+    epSlug: ["slug", "episodeSlug", "episode_slug", "episodeId", "episode_id", "endpoint", "link", "url", "href", "id"], // untuk BARIS episod: `id` numerik DB jangan menang atas slug/pautan
+    seriesSlug: ["seriesSlug", "series_slug", "animeSlug", "anime_slug", "animeId", "anime_id", "donghuaSlug", "donghua_slug", "detailSlug", "detail_slug"],
+    title: ["title", "name", "judul", "anime_title", "donghua_title"],
+    image: ["poster", "image", "thumbnail", "cover", "img", "thumb", "image_url", "imageUrl", "poster_url", "posterUrl"],
+    ep: ["latestEpisode", "latest_episode", "episode", "current_episode", "currentEpisode", "episodes", "total_episodes", "totalEpisodes", "episode_count", "eps"],
+    status: ["status", "state"],
+    type: ["type", "kind", "format"],
+    rating: ["rating", "score"],
+    synopsis: ["synopsis", "sinopsis", "description", "desc", "overview", "summary"],
+    genres: ["genres", "genre", "genreList", "genre_list", "tags"],
+    episodes: ["episodes", "episode_list", "episodeList", "list_episode", "chapters", "eps"],
+    epNum: ["episode", "number", "ep", "episode_number", "episodeNumber", "no"],
+    epDate: ["date", "released", "release_date", "releaseDate", "releaseTime", "createdAt", "published"],
+    time: ["time", "jam", "release_time", "releaseTime", "airing_time", "airingTime"],
+    day: ["day", "hari"],
+  };
+
+  // ---------- helper dasar ----------
+  const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  const scalar = (v) => v != null && v !== "" && typeof v !== "object";
+  const pick = (o, keys) => { if (!isObj(o)) return ""; for (const k of keys) if (scalar(o[k])) return String(o[k]).trim(); return ""; };
+  const httpish = (u) => /^(https?:)?\/\//i.test(String(u || "").trim());
+  const fixUrl = (u) => { u = String(u || "").trim(); return u.startsWith("//") ? "https:" + u : u; };
+  const lastSeg = (u) => {
+    const s = String(u).split(/[?#]/)[0].replace(/\/+$/, "");
+    const seg = s.slice(s.lastIndexOf("/") + 1);
+    try { return decodeURIComponent(seg); } catch (_) { return seg; }
+  };
+  const slugOf = (o, keys = A.slug) => { const s = pick(o, keys); return s ? lastSeg(s) : ""; };
+  const digits = (v) => { const m = String(v == null ? "" : v).match(/\d+(?:\.\d+)?/); return m ? m[0] : ""; };
+
+  const looksItem = (o) => isObj(o) && !!pick(o, A.title) && !!slugOf(o);
+
+  // semua array "senarai judul" dalam respons (DFS, abaikan blok pagination/meta)
+  function candidates(d, out = [], depth = 0) {
+    if (depth > 6 || d == null || typeof d !== "object") return out;
+    if (Array.isArray(d)) {
+      if (d.some(looksItem)) out.push(d);
+      else d.forEach((x) => isObj(x) && candidates(x, out, depth + 1));
+      return out;
+    }
+    for (const k of Object.keys(d)) if (!/^(pagination|meta|links|paging)$/i.test(k)) candidates(d[k], out, depth + 1);
+    return out;
+  }
+  // senarai terbesar (halaman senarai biasa)
+  const findRows = (d) => candidates(d).sort((a, b) => b.length - a.length)[0] || [];
+  // gabungan semua senarai (home yang berpecah ke beberapa bahagian)
+  const allRows = (d) => { const seen = new Set(), out = []; candidates(d).flat().forEach((x) => { const s = slugOf(x); if (looksItem(x) && !seen.has(s)) { seen.add(s); out.push(x); } }); return out; };
+
+  // {hasNext: true|false|null, total: n|null}
+  function pageInfo(d) {
+    const p = isObj(d) ? (d.pagination || (isObj(d.data) && d.data.pagination) || d.paging || null) : null;
+    if (!isObj(p)) return { hasNext: null, total: null };
+    const flag = ["hasNextPage", "has_next_page", "hasNext", "has_next", "next"].map((k) => p[k]).find((v) => v !== undefined);
+    const cur = parseInt(p.currentPage ?? p.current_page ?? p.page, 10), tot = parseInt(p.totalPages ?? p.total_pages ?? p.lastPage ?? p.last_page ?? p.last_visible_page, 10);
+    let hasNext = null;
+    if (typeof flag === "boolean") hasNext = flag; else if (flag && typeof flag !== "object") hasNext = true;
+    else if (cur > 0 && tot > 0) hasNext = cur < tot;
+    return { hasNext, total: tot > 0 ? tot : null };
+  }
+
+  // ---------- satu judul dalam senarai ----------
+  function normItem(i) {
+    const img = fixUrl(pick(i, A.image));
+    const gen = A.genres.map((k) => i[k]).find(Array.isArray);
+    const out = {
+      slug: slugOf(i, A.seriesSlug) || slugOf(i),
+      title: pick(i, A.title),
+      image: img,
+      latestEpisode: (() => { const v = pick(i, A.ep); return v.length <= 40 ? digits(v) : ""; })(),
+      status: pick(i, A.status),
+      type: pick(i, A.type),
+      rating: pick(i, A.rating),
+    };
+    if (gen) out.genres = gen.map((g) => (typeof g === "string" ? g : pick(g, ["name", "title"]))).filter(Boolean);
+    return out;
+  }
+  const normList = (d, all = false) => (all ? allRows(d) : findRows(d)).map(normItem).filter((x) => x.slug && x.title);
+
+  // ---------- detail ----------
+  function core(d, depth = 0) {
+    if (!isObj(d)) return {};
+    if (pick(d, A.title) || depth > 3) return d;
+    for (const k of ["detail", "data", "donghua", "anime", "info", "series", "result"]) {
+      if (isObj(d[k])) { const c = core(d[k], depth + 1); if (pick(c, A.title)) return { ...d, ...c }; }
+    }
+    return d;
+  }
+  const text = (v) => {
+    if (typeof v === "string") return v.trim();
+    if (Array.isArray(v)) return v.map(text).filter(Boolean).join("\n\n");
+    if (isObj(v)) return text(v.paragraphs || v.text || v.content || v.value || "");
+    return "";
+  };
+  function epNumber(e) {
+    const n = pick(e, A.epNum), t = pick(e, ["title", "name"]);
+    const m = (s) => (String(s).match(/(?:episode|eps?|chapter)[\s._-]*(\d+(?:\.\d+)?)/i) || [])[1] || "";
+    if (/^\s*\d+(\.\d+)?\s*$/.test(n)) return n.trim();
+    return m(n) || m(t) || m(slugOf(e)) || digits(n) || n || t;
+  }
+  function normEpisodes(list, prefix = "") {
+    const seen = new Set();
+    return (Array.isArray(list) ? list : []).map((e) => {
+      if (typeof e === "string") return { slug: prefix + lastSeg(e), episode: epNumber({ title: e }) || e, date: "", title: "" };
+      const sl = slugOf(e, A.epSlug);
+      return { slug: sl ? prefix + sl : "", episode: epNumber(e), date: pick(e, A.epDate), title: pick(e, ["title", "name"]) };
+    }).filter((e) => e.slug && !seen.has(e.slug) && seen.add(e.slug)); // slug episod kembar (API kadang ulang) dibuang
+  }
+  // Senarai episod: (1) kunci bernama episode/eps/chapter... (array, atau objek yang membungkus array),
+  // (2) kalau tak ada → array objek/string terbesar yang isinya nampak seperti episod (slug/pautan mengandung "episode"/"eps" atau ada nombor episod).
+  const KEY_EPS = /^(episodes?|eps|chapters?|(list_?)?episodes?(_?(list|data|items?|entries))?|daftar_?episodes?|episodes?_?data|list)$/i;
+  const arrIn = (v) => {
+    if (Array.isArray(v)) return v;
+    if (isObj(v)) { for (const k of Object.keys(v)) if (Array.isArray(v[k]) && v[k].length) return v[k]; }
+    return null;
+  };
+  const epLike = (e) => {
+    if (typeof e === "string") return /episode|eps?[-_ ]?\d/i.test(e);
+    if (!isObj(e)) return false;
+    const sl = pick(e, A.epSlug), ti = pick(e, ["title", "name", "judul"]);
+    return !!(sl || pick(e, A.epNum)) && (/episode|eps?[-_ ]?\d/i.test(sl + " " + ti) || !!pick(e, A.epNum));
+  };
+  function findEpisodes(d) {
+    for (const k of Object.keys(d)) if (KEY_EPS.test(k) && k !== "list") { const a = arrIn(d[k]); if (a && a.length && a.some(epLike)) return a; }
+    for (const k of Object.keys(d)) if (KEY_EPS.test(k)) { const a = arrIn(d[k]); if (a && a.length && a.some(epLike)) return a; }
+    let best = [];
+    (function walk(n, depth) {
+      if (n == null || typeof n !== "object" || depth > 5) return;
+      if (Array.isArray(n)) {
+        if (n.length > best.length && n.filter(epLike).length >= Math.max(1, n.length * 0.6)) best = n;
+        n.forEach((x) => isObj(x) && walk(x, depth + 1));
+        return;
+      }
+      for (const k of Object.keys(n)) if (!/recommend|related|similar|genre|batch/i.test(k)) walk(n[k], depth + 1);
+    })(d, 0);
+    return best;
+  }
+  function normDetail(raw) {
+    const d = core(raw);
+    const eps = findEpisodes(d);
+    const genres = (A.genres.map((k) => d[k]).find(Array.isArray) || []).map((g) => (typeof g === "string" ? g : pick(g, ["name", "title"]))).filter(Boolean);
+    const syn = A.synopsis.map((k) => text(d[k])).find(Boolean) || "";
+    const epList = normEpisodes(eps);
+    const info = isObj(d.info) ? d.info : {};
+    return {
+      slug: slugOf(d),
+      title: pick(d, A.title),
+      image: fixUrl(pick(d, A.image)),
+      synopsis: syn,
+      rating: pick(d, A.rating) || pick(info, A.rating),
+      genres,
+      status: pick(d, A.status) || pick(info, A.status),
+      type: pick(d, A.type) || pick(info, A.type),
+      studio: pick(d, ["studio", "studios"]) || pick(info, ["studio", "studios"]),
+      duration: pick(d, ["duration", "durasi"]) || pick(info, ["duration", "durasi"]),
+      released: pick(d, ["released", "release", "release_date", "aired"]) || pick(info, ["released", "release", "aired"]),
+      country: pick(d, ["country", "negara"]) || pick(info, ["country"]),
+      episodes: epList,
+      totalEpisodes: pick(d, ["totalEpisodes", "total_episodes", "episode_count", "total"]) || epList.length,
+    };
+  }
+
+  // ---------- episode: stream + download ----------
+  const IMG_EXT = /\.(jpe?g|png|gif|webp|avif|svg|ico)(\?|#|$)/i;
+  const DIRECT_EXT = /\.(m3u8|mp4|webm|m4v|mov)(\?|#|$)/i;
+  // v40: fail video langsung dikenali bukan hanya dari sambungan .mp4/.m3u8 — juga CDN video (Odcdn dll.) & petunjuk di path/query
+  const DIRECT_HOST = /odcdn|googlevideo\.com|googleusercontent\.com|cloudfront\.net|bunnycdn|b-cdn\.net|akamaized\.net/i;
+  const EMBED_PATH = /\/(e|v|d|f|embed|embed-\w*|player|watch|file|iframe)\/|\.(html?|php|aspx?)(\?|#|$)/i;
+  const HINT_HLS = /\.m3u8|\/hls\/|[?&](type|format|ext)=(m3u8|hls)\b|\/manifest(\.|\/|\?|$)|\/playlist\.m3u/i;
+  const HINT_FILE = /\.(mp4|webm|m4v|mov)\b|\/videoplayback|[?&](mime|type)=video|[?&](ext|format)=mp4\b/i;
+  const isHlsUrl = (u) => HINT_HLS.test(String(u || ""));
+  function isDirect(u) {
+    u = String(u || "");
+    if (!/^(https?:)?\/\//i.test(u)) return false;
+    let x; try { x = new URL(u, "https://x.invalid/"); } catch (_) { return DIRECT_EXT.test(u); }
+    if (DIRECT_EXT.test(x.pathname)) return true;
+    // v42: Odcdn selalu fail langsung walau path-nya nampak seperti /d/ /v/ /file/ — kecuali halaman web / aset (.html .php .js …)
+    if (/odcdn/i.test(x.hostname)) return !/\.(html?|php|aspx?|js|css|json|png|jpe?g|gif|webp|svg|ico)(\?|#|$)/i.test(x.pathname);
+    if (EMBED_PATH.test(x.pathname)) return false; // halaman embed / pemutar (walau query-nya bawa .m3u8) → bukan fail
+    const q = x.search.replace(/=(https?:|%2F|\/)[^&]*/gi, "="); // abaikan URL lain yang dibawa dalam query
+    if (HINT_HLS.test(x.pathname + q) || HINT_FILE.test(x.pathname + q)) return true;
+    return DIRECT_HOST.test(x.hostname) && !/\.(js|css|json|png|jpe?g|gif|webp|svg)(\?|$)/i.test(x.pathname);
+  }
+  // embed yang membungkus fail langsung di query (?url=…m3u8 / ?file=…mp4 / base64) → keluarkan fail-nya supaya diputar pemain DongRun
+  function unwrapDirect(u) {
+    let x; try { x = new URL(String(u || ""), "https://x.invalid/"); } catch (_) { return ""; }
+    const vals = [...x.searchParams.values()];
+    if (x.hash.length > 1) { try { vals.push(...new URLSearchParams(x.hash.slice(1)).values()); } catch (_) {} vals.push(x.hash.slice(1)); }
+    for (let v of vals) {
+      v = String(v || "").trim();
+      if (!/^(https?:)?\/\//i.test(v) && /^[A-Za-z0-9+/=_-]{16,}$/.test(v)) { try { const d = atob(v.replace(/-/g, "+").replace(/_/g, "/")); if (/^https?:\/\//i.test(d)) v = d; } catch (_) {} }
+      if (/^\/\//.test(v)) v = "https:" + v;
+      if (/^https?:\/\//i.test(v) && isDirect(v)) return v;
+    }
+    return "";
+  }
+  const DIRECT = { test: isDirect }; // serasi dengan kode lama yang memanggil Sanka.DIRECT.test(u)
+  const KEY_STREAM = /stream|embed|iframe|player|server|mirror|video|source|mp4|m3u8|hls|watch/i;
+  const KEY_DL = /download|unduh|^dl/i;
+  const KEY_SKIP = /^(series|anime|donghua|parent|nav|navigation|recommend\w*|related|comments?|batch|episodes|episode_?list)$|^(next|prev|previous)/i;
+  const KEY_IMG = /poster|image|thumb|cover|logo|img|banner/i;
+  const QUAL = /(\d{3,4}p|\b4k\b|\bhd\b|\bsd\b|fullhd|full hd)/i;
+
+  function iframeSrc(s) { const m = String(s).match(/<iframe[^>]+src=["']([^"']+)["']/i); return m ? m[1] : ""; }
+
+  function collectStreams(node, inStream, path, out) {
+    if (node == null) return;
+    if (typeof node === "string") {
+      const u = iframeSrc(node) || node;
+      if (inStream && httpish(u) && !IMG_EXT.test(u)) out.push(fixUrl(u));
+      return;
+    }
+    if (Array.isArray(node)) { node.forEach((x) => collectStreams(x, inStream, path, out)); return; }
+    if (typeof node !== "object") return;
+    for (const k of Object.keys(node)) {
+      if (KEY_DL.test(k) || KEY_SKIP.test(k) || KEY_IMG.test(k)) continue;
+      collectStreams(node[k], inStream || KEY_STREAM.test(k), path.concat(k), out);
+    }
+  }
+
+  function collectDownloads(node, ctx, key, out) {
+    if (node == null) return;
+    if (typeof node === "string") {
+      if (httpish(node) && !IMG_EXT.test(node) && !/^(url|link|href|src)$/i.test(key || "")) out.push({ language: ctx.quality || "", provider: key || ctx.provider || "Link", quality: "", url: fixUrl(node) });
+      else if (httpish(node) && !IMG_EXT.test(node)) out.push({ language: ctx.quality || "", provider: ctx.provider || "Link", quality: "", url: fixUrl(node) });
+      return;
+    }
+    if (Array.isArray(node)) { node.forEach((x) => collectDownloads(x, ctx, key, out)); return; }
+    if (typeof node !== "object") return;
+    const q = pick(node, ["quality", "resolution", "res"]) || ((pick(node, ["title", "name", "label"]).match(QUAL) || [])[0] || "");
+    const here = { quality: q || ctx.quality || "", provider: ctx.provider };
+    const url = pick(node, ["url", "link", "href", "download_url", "downloadUrl", "src"]);
+    if (httpish(url)) {
+      const name = pick(node, ["provider", "host", "server", "name", "label", "title", "site"]);
+      out.push({ language: here.quality, provider: name && name !== q ? name : (ctx.provider || "Link"), quality: "", url: fixUrl(url) });
+      return;
+    }
+    for (const k of Object.keys(node)) {
+      if (/^(quality|resolution|res|title|name|label)$/i.test(k) && scalar(node[k])) continue;
+      const child = node[k];
+      const sub = { ...here };
+      if (QUAL.test(k)) sub.quality = k.match(QUAL)[0];
+      else if (isObj(child) && !/^(urls?|links?|list|items|qualities|downloads?|data)$/i.test(k) && !sub.provider) sub.provider = k;
+      collectDownloads(child, sub, typeof child === "string" ? k : "", out);
+    }
+  }
+
+  function findDownloads(d) {
+    const out = [];
+    (function walk(n, depth) {
+      if (!n || typeof n !== "object" || depth > 6) return;
+      if (Array.isArray(n)) { n.forEach((x) => walk(x, depth + 1)); return; }
+      for (const k of Object.keys(n)) {
+        if (KEY_DL.test(k)) collectDownloads(n[k], { quality: "", provider: "" }, "", out);
+        else walk(n[k], depth + 1);
+      }
+    })(d, 0);
+    const seen = new Set();
+    return out.filter((x) => x.url && !seen.has(x.url) && seen.add(x.url));
+  }
+
+  // ---------- ranking server: yang bisa diputar DI DALAM app dulu, yang menolak iframe paling belakang ----------
+  // 0 = fail langsung (.m3u8/.mp4 → pemain DongRun) · 1 = host embed yang dikenal boleh di-iframe · 2 = lain-lain · 9 = dikenal menolak iframe
+  const BAD_EMBED = /desustream|anichin|nunadrama/i; // "refused to connect" / 403 dalam iframe — tambah host lain dipisah "|"
+  const GOOD_HOSTS = [
+    [/(^|\.)mega\.(nz|co\.nz|io)$/i, "Mega"], [/pdrain|pixeldrain/i, "Pdrain"], [/odcdn/i, "Odcdn"], [/(^|\.)ok\.ru$/i, "OK.ru"],
+    [/dailymotion|dai\.ly/i, "Dailymotion"], [/mp4upload/i, "Mp4upload"], [/yourupload/i, "YourUpload"], [/krakenfiles/i, "Kraken"],
+    [/streamwish|wishfast|hgcloud|swhoi|playerwish/i, "StreamWish"], [/filemoon|moonplayer/i, "Filemoon"], [/vidhide|vidhidepro|filelions/i, "VidHide"],
+    [/streamtape|stape/i, "Streamtape"], [/doodstream|dood\.|ds2play/i, "Dood"], [/vidmoly/i, "Vidmoly"], [/mixdrop|mxdrop/i, "Mixdrop"],
+    [/acefile/i, "Acefile"], [/drive\.google|docs\.google/i, "GDrive"], [/blogger\.com|blogspot/i, "Blogger"], [/(^|\.)vk\.com$|vkvideo/i, "VK"],
+  ];
+  const hostOf = (u) => { try { return new URL(fixUrl(u), "https://x.invalid/").hostname.toLowerCase(); } catch (_) { return ""; } };
+  const isBadEmbed = (u) => !DIRECT.test(u) && BAD_EMBED.test(hostOf(u));
+  const goodHost = (u) => GOOD_HOSTS.find(([re]) => re.test(hostOf(u)));
+  const rankStream = (u) => (DIRECT.test(u) ? 0 : isBadEmbed(u) ? 9 : goodHost(u) ? 1 : 2);
+  const streamLabel = (u) => {
+    if (DIRECT.test(u)) { const h = hostOf(u).replace(/^www\./, "").split(".").slice(-2, -1)[0]; return /odcdn/i.test(hostOf(u)) ? "Odcdn" : (h ? h[0].toUpperCase() + h.slice(1) : "Direct"); }
+    const g = goodHost(u); if (g) return g[1];
+    const h = hostOf(u).replace(/^www\./, "").split(".").slice(-2, -1)[0] || "Server";
+    return h[0].toUpperCase() + h.slice(1);
+  };
+  // halaman "file" Mega tidak boleh di-iframe; versi /embed/ memang disediakan untuk itu
+  const fixStream = (u) => {
+    u = fixUrl(u);
+    return u.replace(/^(https?:\/\/mega\.nz)\/file\/([^#?]+)#(.+)$/i, "$1/embed/$2#$3").replace(/^(https?:\/\/mega\.nz)\/#!([^!]+)!(.+)$/i, "$1/embed#!$2!$3");
+  };
+
+  // v42: kutip SEMUA pautan video langsung di mana-mana dalam respons — termasuk di bawah "download" / kunci yang tak dikenali —
+  // supaya episod yang ada satu saja server direct (.mp4 / .m3u8 / Odcdn) tetap dapat pemain DongRun (jadi Server 1 / "DR").
+  const KEY_NOVIDEO = /^(series|anime|donghua|parent|nav|navigation|recommend\w*|related|comments?|batch|episodes|episode_?list)$|^(next|prev|previous)|poster|image|thumb|cover|logo|img|banner/i;
+  const qualityOf = (s) => { const m = String(s || "").match(/(\d{3,4})p|\b(4k)\b/i); return m ? (m[2] ? 2160 : +m[1]) : 0; };
+  function collectDirectAny(node, qual, out, depth = 0) {
+    if (node == null || depth > 9) return;
+    if (typeof node === "string") {
+      const u = fixUrl(iframeSrc(node) || node);
+      if (httpish(u) && !IMG_EXT.test(u)) {
+        const dd = unwrapDirect(u), hit = isDirect(u) ? u : dd;
+        if (hit) out.push({ url: hit, q: qual });
+      }
+      return;
+    }
+    if (Array.isArray(node)) { node.forEach((x) => collectDirectAny(x, qual, out, depth + 1)); return; }
+    if (typeof node !== "object") return;
+    for (const k of Object.keys(node)) {
+      if (KEY_NOVIDEO.test(k)) continue;
+      collectDirectAny(node[k], qualityOf(k) || qual, out, depth + 1);
+    }
+  }
+
+  function normWatch(raw) {
+    const d = isObj(raw) && isObj(raw.data) && !pick(raw, A.title) ? { ...raw, ...raw.data } : (raw || {});
+    const found = [];
+    collectStreams(d, false, [], found);
+    // direct di luar bahagian stream (mis. senarai download Odcdn): kualiti tertinggi dulu, maksimum 3 supaya dropdown tak membengkak
+    const extra = [];
+    collectDirectAny(d, 0, extra);
+    const seenX = new Set(found.map(fixStream));
+    extra.map((x, i) => ({ ...x, i })).sort((a, b) => b.q - a.q || a.i - b.i)
+      .filter((x) => { const u = fixStream(x.url); return u && !seenX.has(u) && seenX.add(u); }).slice(0, 3).forEach((x) => found.push(x.url));
+    const uniq = [...new Set(found.flatMap((u) => { const d = unwrapDirect(u); return d ? [d, u] : [u]; }).map(fixStream))];
+    const ordered = uniq.map((u, i) => [u, i]).sort((x, y) => rankStream(x[0]) - rankStream(y[0]) || x[1] - y[1]).map((x) => x[0]); // stabil: urutan API dipertahankan dalam peringkat sama
+    const sObj = ["series", "anime", "donghua", "parent"].map((k) => d[k]).find(isObj);
+    const sSlug = (sObj && slugOf(sObj)) || slugOf(d, A.seriesSlug.filter((k) => k !== "id"));
+    return {
+      title: pick(d, A.title),
+      episode: epNumber(d),
+      slug: slugOf(d, ["slug", "episodeId", "episode_id", "id"]),
+      series: sSlug ? { slug: sSlug, title: (sObj && pick(sObj, A.title)) || pick(d, ["seriesTitle", "series_title", "animeTitle"]) } : null,
+      streams: ordered,
+      downloads: findDownloads(d),
+    };
+  }
+
+  // ---------- jadwal ----------
+  const DAYS = { senin: "Monday", selasa: "Tuesday", rabu: "Wednesday", kamis: "Thursday", jumat: "Friday", "jum'at": "Friday", sabtu: "Saturday", minggu: "Sunday", ahad: "Sunday" };
+  const EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  const dayKey = (v) => { const s = String(v || "").trim().toLowerCase(); return DAYS[s] || EN.find((d) => d.toLowerCase() === s) || null; };
+  function normSchedule(d) {
+    const out = {};
+    EN.forEach((k) => (out[k] = []));
+    (function walk(n, day, depth) {
+      if (n == null || typeof n !== "object" || depth > 7) return;
+      if (Array.isArray(n)) { n.forEach((x) => walk(x, day, depth + 1)); return; }
+      const own = dayKey(pick(n, A.day));
+      if (own) { for (const k of Object.keys(n)) if (typeof n[k] === "object") walk(n[k], own, depth + 1); return; }
+      if (day && looksItem(n)) { out[day].push({ ...normItem(n), time: pick(n, A.time), episode: digits(pick(n, ["episode", "ep", "latestEpisode"])) }); return; }
+      for (const k of Object.keys(n)) walk(n[k], dayKey(k) || day, depth + 1);
+    })(d, null, 0);
+    return out;
+  }
+
+  return { A, findEpisodes, isDirect, isHlsUrl, unwrapDirect, rankStream, streamLabel, isBadEmbed, fixStream, isObj, pick, slugOf, digits, normItem, normList, normDetail, normEpisodes, normWatch, normSchedule, findRows, allRows, pageInfo, fixUrl, DIRECT, EN };
+});

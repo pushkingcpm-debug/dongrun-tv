@@ -1,0 +1,60 @@
+name: Update Donghua
+
+# Tekan: tab Actions -> "Update Donghua" -> Run workflow (boleh dari phone)
+on:
+  workflow_dispatch:
+    inputs:
+      refresh_all:
+        description: "Tarik semula poster & episod SEMUA judul (lambat)"
+        type: boolean
+        default: false
+      detail_max:
+        description: "Had judul /detail setiap larian (0 = tiada had)"
+        type: string
+        default: "0"
+  # Nak auto setiap hari? Buang # di bawah (09:00 UTC = 16:00 Malaysia)
+  # schedule:
+  #   - cron: "0 9 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-donghua
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Tarik donghua dari SankaVollerei (A-Z, completed, ongoing, latest, schedule + detail)
+        env:
+          REFRESH_ALL: ${{ inputs.refresh_all && '1' || '' }}
+          DETAIL_MAX: ${{ inputs.detail_max || '0' }}
+          TIME_BUDGET_MIN: "45"
+          CONCURRENCY: "1"          # anti-spam SankaVollerei: satu request pada satu masa
+          REQ_DELAY_MIN: "1500"     # jeda antara request (ms), dipilih rawak MIN..MAX
+          REQ_DELAY_MAX: "2000"
+          # API_BASE: "https://www.sankavollerei.web.id/anime/donghua"
+          # LETTERS: "A,B"   # uji cepat: tarik huruf tertentu sahaja
+        run: node tools/export.js
+
+      - name: Commit data/donghua.json
+        if: always()
+        run: |
+          if git diff --quiet -- data/donghua.json; then
+            echo "Tiada perubahan."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/donghua.json
+          git commit -m "data: update donghua $(date -u +%F)"
+          git push
