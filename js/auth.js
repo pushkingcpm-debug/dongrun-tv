@@ -17,11 +17,12 @@ const DongRunAuth = (() => {
       });
     } catch (_) { throw Object.assign(new Error("Tidak bisa terhubung ke server. Cek koneksi."), { net: true }); }
     try { j = await res.json(); }
-    catch (_) { throw Object.assign(new Error("Fitur akun belum aktif di hosting ini (butuh Cloudflare Pages + KV). Kamu tetap bisa menonton sebagai tetamu."), { nobackend: true }); }
+    catch (_) { throw Object.assign(new Error("Fitur akun belum aktif di hosting ini (butuh Upstash Redis). Kamu tetap bisa menonton sebagai tetamu."), { nobackend: true }); }
     if (!res.ok || !j || j.ok === false) throw Object.assign(new Error((j && j.message) || "Gagal (" + res.status + ")"), { status: res.status });
     return j;
   }
   const api = {
+    call, // dipakai untuk level, komen & leaderboard
     user: () => (sess ? { name: sess.name, role: sess.role } : null),
     isDev: () => !!sess && sess.role === "dev",
     async login(username, password) { const j = await call("login", { username, password }); sess = { token: j.token, name: j.name, role: j.role }; save(); return api.user(); },

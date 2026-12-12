@@ -84,6 +84,7 @@ const DongRunRender = (() => {
   }
   // gambar yang datanya kosong dari awal: isi dari detail/pencarian
   function hydrate(root = document) {
+    fillMissing(root);
     root.querySelectorAll("img[data-need]").forEach((el) => {
       el.removeAttribute("data-need");
       if (!el.dataset.slug && !el.dataset.title) return;
@@ -120,21 +121,59 @@ const DongRunRender = (() => {
   };
 
   // ---------- cards ----------
-  // v41: hanya lencana status — ONGOING (merah) / COMPLETED (hijau); status tidak diketahui → tanpa lencana
-  function statusTag(item) {
-    const s = String(item.status || "");
-    const k = /complet|tamat|finished|\bend(ed)?\b/i.test(s) ? "completed" : /on-?going|tayang|airing/i.test(s) ? "ongoing" : "";
-    return k ? `<span class="st st-${k}">${k.toUpperCase()}</span>` : "";
+  // v52: setiap poster ada lencana + kapsul. Status sebenar tak diketahui → lencana jenis (tak teka status).
+  function statusKind(v) {
+    const s = String(v || "");
+    return /complet|tamat|finished|\bend(ed)?\b/i.test(s) ? "completed" : /on-?going|tayang|airing/i.test(s) ? "ongoing" : "";
   }
-  // v50: kapsul episod terkini ("Ep 24") di bahagian bawah poster — hanya kalau ada data episod
+  function statusTag(item) {
+    const k = statusKind(item.status);
+    if (k) return `<span class="st st-${k}">${k.toUpperCase()}</span>`;
+    const t = /upcoming/i.test(item.status || "") ? "UPCOMING" : DongRunAPI.isAnime(item.slug) ? "ANIME" : "DONGHUA";
+    return `<span class="st st-unknown">${t}</span>`;
+  }
+  const epNum = (v) => { const m = String(v == null ? "" : v).match(/\d+(\.\d+)?/); return m && parseFloat(m[0]) > 0 ? m[0] : ""; };
   function epTag(item) {
-    const m = String(item.latestEpisode == null ? "" : item.latestEpisode).match(/\d+(\.\d+)?/);
-    return m && parseFloat(m[0]) > 0 ? `<span class="ep-pill">Ep ${m[0]}</span>` : "";
+    const n = epNum(item.latestEpisode) || epNum(item.episodeCount);
+    if (n) return `<span class="ep-pill">Ep ${n}</span>`;
+    return `<span class="ep-pill">${/movie|film/i.test((item.type || "") + " " + (item.format || "")) ? "Movie" : "Ep —"}</span>`;
+  }
+  // isi status/episod yang belum diketahui: hanya kad yang kelihatan, satu demi satu (mesra had sumber), maks 40 per sesi
+  const queue = [];
+  let filling = false, budget = 40, io = null;
+  async function pump() {
+    if (filling) return;
+    filling = true;
+    while (queue.length && budget > 0) {
+      const el = queue.shift();
+      if (!el.isConnected) continue;
+      budget--;
+      try {
+        const d = await DongRunAPI.detail(el.dataset.fill);
+        const k = statusKind(d.status), st = el.querySelector(".st"), ep = el.querySelector(".ep-pill");
+        if (k && st) { st.className = "st st-" + k; st.textContent = k.toUpperCase(); }
+        const nums = (d.episodes || []).map((e) => parseFloat(epNum(e.episode))).filter(Number.isFinite);
+        if (nums.length && ep) ep.textContent = "Ep " + Math.max(...nums);
+      } catch (e) { if (e && e.blocked) budget = 0; }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    filling = false;
+  }
+  function fillMissing(root) {
+    if (!("IntersectionObserver" in window)) return;
+    io = io || new IntersectionObserver((es) => {
+      es.forEach((x) => { if (x.isIntersecting) { io.unobserve(x.target); queue.push(x.target); } });
+      pump();
+    });
+    root.querySelectorAll("a[data-fill]:not([data-seen])").forEach((a) => {
+      a.dataset.seen = "1";
+      if (a.querySelector(".st-unknown") || a.querySelector(".ep-pill").textContent === "Ep —") io.observe(a);
+    });
   }
   // v50: semua kad poster seragam — lencana status (kiri atas), kapsul Ep (bawah poster), tajuk maks 2 baris di bawah poster
   function posterCard(cls, item) {
     return `
-      <a class="${cls}" href="#/anime/${encodeURIComponent(item.slug)}">
+      <a class="${cls}" href="#/anime/${encodeURIComponent(item.slug)}" data-fill="${esc(item.slug)}">
         <div class="c-poster">
           ${pic(item)}
           ${statusTag(item)}

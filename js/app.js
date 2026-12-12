@@ -137,63 +137,78 @@
     }).catch(() => {});
   }
   const safe = (p) => p.catch(() => []);
+  const retried = new Map();
+  function quietRetry(e) {
+    if ((e && e.blocked) || Date.now() - (retried.get(location.hash) || 0) < 60000) return false;
+    retried.set(location.hash, Date.now());
+    const my = nav;
+    app.innerHTML = R.loading("Masih menyambung…");
+    setTimeout(() => { if (my === nav) route(); }, 3000);
+    return true;
+  }
   const shuffle = (a) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
   // ---------- HOME ----------
+  // v52: tapisan Semua | Donghua | Anime (dikongsi Home & Explore, pilihan diingat)
+  const CATS = [["all", "Semua"], ["donghua", "Donghua"], ["anime", "Anime"]];
+  let cat = "all";
+  try { const c = localStorage.getItem("dr:cat"); if (CATS.some(([k]) => k === c)) cat = c; } catch (_) {}
+  const catTabs = () => `<div class="cat-tabs" role="tablist">${CATS.map(([k, l]) => `<button type="button" role="tab" data-cat="${k}" aria-selected="${k === cat}" class="${k === cat ? "on" : ""}">${l}</button>`).join("")}</div>`;
+  const bindCatTabs = (redraw) => app.querySelectorAll("[data-cat]").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.cat === cat) return;
+    cat = b.dataset.cat;
+    try { localStorage.setItem("dr:cat", cat); } catch (_) {}
+    redraw();
+  }));
+  const section = (title, href, items, icon) => (items && items.length ? R.sectionHead(title, href, "Lihat Semua", icon) + R.homeGrid(items) : "");
+
   async function viewHome() {
-    const my = nav;
+    const my = ++nav;
+    clearInterval(heroTimer);
     setTab("home"); mode("home");
     app.innerHTML = R.loading("Menyiapkan beranda…");
     try {
-      const [latest, popular, ongoing, completed, animeOn] = await Promise.all([
-        API.list("latest", 1),
-        API.popular("all", 1).catch(() => []),
-        API.list("ongoing", 1),
-        API.list("completed", 1).catch(() => []),
-        API.list("anime", 1).catch(() => []), // sumber kedua: Anime (kalau gagal, rel disembunyikan)
+      const wantD = cat !== "anime", wantA = cat !== "donghua";
+      const get = (on, p) => (on ? safe(p()) : Promise.resolve([]));
+      const [latest, popular, ongoing, completed, aOn, aDone, aPop] = await Promise.all([
+        get(wantD, () => API.list("latest", 1)),
+        get(wantD, () => API.popular("all", 1)),
+        get(wantD, () => API.list("ongoing", 1)),
+        get(wantD, () => API.list("completed", 1)),
+        get(wantA, () => API.list("anime", 1)),
+        get(wantA, () => API.list("anime-completed", 1)),
+        get(wantA, () => API.list("kuindo-popular", 1)),
       ]);
       if (my !== nav) return;
-      // Trending, Rekomendasi Acak & Sedang Tayang sama-sama berasal dari /ongoing → satu judul hanya boleh muncul di SATU rel di antaranya.
-      // (Update Terbaru / Tamat / Anime tetap rel sendiri, tapi masing-masing bebas judul kembar.)
-      const seen = new Set();
-      const trending = API.exclude((popular && popular.length ? popular : latest) || [], seen).slice(0, 10);
-      const heroes = trending.slice(0, 5);
-      const cont = S.history().slice(0, 1)[0];
-      // sisa /ongoing setelah Trending; kalau kurang dari 12, ambil halaman 2 (di-cache proxy) — TIDAK pernah mengulang judul Trending
-      const gone = new Set(trending.map((x) => API.titleKey(x.title) || x.slug));
-      let pool = API.exclude(ongoing || [], new Set(gone));
-      if (pool.length < 12) {
-        const more = await API.list("ongoing", 2).catch(() => []);
-        if (my !== nav) return;
-        pool = API.exclude([...(ongoing || []), ...more], new Set(gone));
-      }
-      const mixed = shuffle(pool);
-      const mix = mixed.slice(0, 15), onAir = mixed.slice(15, 30);
-      const latestU = API.dedupe(latest || []);
+      if (![latest, popular, ongoing, completed, aOn, aDone, aPop].some((x) => x.length)) throw new Error("Server sedang lambat.");
+      const seenD = new Set(), seenA = new Set();
+      const trending = API.exclude(popular.length ? popular : latest, seenD).slice(0, 10);
+      const onAir = API.exclude(ongoing, seenD);
+      const animeNow = API.exclude(aOn, seenA);
+      const animePop = API.exclude(aPop, seenA);
+      // Spotlight: selang-seli Donghua & Anime
+      const heroes = [];
+      const aHero = animeNow.length ? animeNow : animePop;
+      for (let i = 0; i < 5 && heroes.length < 5; i++) [trending[i], aHero[i]].forEach((x) => { if (x && heroes.length < 5) heroes.push(x); });
+      const cont = S.history().find((h) => cat === "all" || API.isAnime(h.slug) === (cat === "anime"));
       app.innerHTML = `
         ${heroes.length ? heroHtml(heroes) : ""}
+        ${catTabs()}
         ${cont ? continueHtml(cont) : ""}
-        ${R.sectionHead("Trending Donghua", "#/jelajah/populer", "Lihat Semua", I.fire)}
-        ${R.homeGrid(trending)}
-        ${mix.length ? `<div class="sec-head"><h2>Rekomendasi Acak</h2><button class="sh-btn" id="shuf" type="button">${I.shuffle} Acak</button></div><div id="mixRail">${R.homeGrid(mix)}</div>` : ""}
-        ${R.sectionHead("Update Terbaru", "#/browse/latest")}
-        ${R.homeGrid(latestU)}
-        ${R.sectionHead("Sedang Tayang", "#/browse/ongoing")}
-        ${R.homeGrid(onAir.length >= 6 ? onAir : mixed)}
-        ${completed && completed.length ? R.sectionHead("Donghua Tamat", "#/browse/completed") + R.homeGrid(API.dedupe(completed)) : ""}
-        ${animeOn && animeOn.length ? R.sectionHead("Anime Sedang Tayang", "#/browse/anime") + R.homeGrid(API.dedupe(animeOn)) : ""}
+        ${section("Trending Donghua", "#/jelajah/populer", trending, I.fire)}
+        ${section("Anime Sedang Tayang", "#/browse/anime", animeNow)}
+        ${section("Update Donghua Terbaru", "#/browse/latest", API.dedupe(latest))}
+        ${section("Donghua Sedang Tayang", "#/browse/ongoing", onAir)}
+        ${section("Anime Popular", "#/browse/kuindo-popular", animePop)}
+        ${section("Donghua Tamat", "#/browse/completed", API.dedupe(completed))}
+        ${section("Anime Tamat", "#/browse/anime-completed", API.dedupe(aDone))}
       `;
-      const sh = document.getElementById("shuf");
-      if (sh) sh.addEventListener("click", () => {
-        document.getElementById("mixRail").innerHTML = R.homeGrid(shuffle(pool));
-        R.hydrate(app);
-      });
+      bindCatTabs(viewHome);
       if (heroes.length) startHero(heroes.length);
       done();
-      // isi poster & jumlah episod judul baru di latar; kartu yang sedang tampil diperbarui otomatis oleh R.hydrate
-      API.prefetchMeta(12).catch(() => {});
-      sweep([...trending, ...mix, ...latestU]);
-    } catch (e) { if (my !== nav) return; app.innerHTML = R.error(e.message); }
+      API.prefetchMeta(6).catch(() => {});
+      sweep(trending);
+    } catch (e) { if (my !== nav) return; app.innerHTML = catTabs() + R.error(e.message); bindCatTabs(viewHome); }
   }
 
   function heroHtml(items) {
@@ -206,7 +221,7 @@
             <div class="hero-shade"></div>
             <div class="hero-body">
               <h1>${R.esc(it.title)}</h1>
-              <p>Donghua Terbaik Sepanjang Masa!</p>
+              <p><span class="tag">SPOTLIGHT · ${API.isAnime(it.slug) ? "ANIME" : "DONGHUA"}</span></p>
               <div class="hero-cta">
                 <a class="btn btn-red" href="#/anime/${encodeURIComponent(it.slug)}">${I.play} Tonton Sekarang</a>
                 <button class="btn-round" data-wl='${R.esc(JSON.stringify({ slug: it.slug, title: it.title, image: R.imgOf(it), type: it.type, status: it.status, latestEpisode: it.latestEpisode }))}' aria-label="Watchlist">${S.inWatchlist(it.slug) ? I.bookmark : I.plus}</button>
@@ -249,21 +264,25 @@
   // ---------- EXPLORE ----------
   const POP_SEARCH = [["Soul Land 2", "Soul Land 2"], ["Perfect World", "Perfect World"], ["BTTH", "Battle Through the Heavens"]];
   async function viewExplore(params) {
-    const my = nav;
+    const my = ++nav;
     setTab("explore"); mode("");
     app.innerHTML = `
       <form class="searchbar" id="exSearch"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg><input id="exInput" type="search" placeholder="Cari donghua & anime..." autocomplete="off"></form>
+      ${catTabs()}
       <div class="sec-head tight"><h2>Pencarian Populer</h2></div>
       <div class="chips wrap">${POP_SEARCH.map(([l, q]) => `<a class="chip" href="#/search?${qs({ q })}">${R.esc(l)}</a>`).join("")}</div>
-      ${R.sectionHead("Sedang Tayang", "#/browse/ongoing")}
       <div id="exList">${R.loading()}</div>`;
     bindExSearch(params);
-    try {
-      const data = await API.list("ongoing", 1);
-      if (my !== nav) return;
-      document.getElementById("exList").innerHTML = R.rail((data || []).slice(0, 18));
-      done();
-    } catch (e) { if (my !== nav) return; document.getElementById("exList").innerHTML = R.error(e.message); }
+    bindCatTabs(() => viewExplore(new URLSearchParams()));
+    const [d, a] = await Promise.all([
+      cat !== "anime" ? safe(API.list("ongoing", 1)) : [],
+      cat !== "donghua" ? safe(API.list("anime", 1)) : [],
+    ]);
+    if (my !== nav) return;
+    const block = (title, href, items) => (items.length ? R.sectionHead(title, href) + R.grid(items.slice(0, cat === "all" ? 9 : 24)) : "");
+    document.getElementById("exList").innerHTML = block("Donghua Sedang Tayang", "#/browse/ongoing", d) + block("Anime Sedang Tayang", "#/browse/anime", a)
+      || R.error("Server sedang lambat.");
+    done();
   }
   function bindExSearch(params) {
     const f = document.getElementById("exSearch"), inp = document.getElementById("exInput");
@@ -506,7 +525,7 @@
         sb.addEventListener("click", () => { const open = sy.classList.toggle("clamp") === false; sb.classList.toggle("open", open); sb.firstChild.textContent = open ? "Ringkas " : "Lihat Selengkapnya "; });
       }
       done();
-    } catch (e) { if (my !== nav) return; app.innerHTML = R.pageHead("Detail") + R.error(e.message); }
+    } catch (e) { if (my !== nav || quietRetry(e)) return; app.innerHTML = R.pageHead("Detail") + R.error(e.message); }
   }
   function episodeGrid(eps, curSlug, cls = "") {
     if (!eps.length) return R.empty("Belum ada episode yang tayang.");
@@ -548,13 +567,26 @@
       <form class="cmt-form" id="cmtForm"><input id="cmtIn" maxlength="300" placeholder="Tulis komentar…" autocomplete="off"><button class="btn btn-red" type="submit">Kirim</button></form>
       <div class="cmts">${list.length ? list.map(item).join("") : `<p class="muted">Belum ada komentar. Jadi yang pertama!</p>`}</div>`;
   }
-  function bindComments(slug, box, epNo) {
+  async function syncComments(slug, box, epNo) {
+    try {
+      const j = await Auth.call("comments?slug=" + encodeURIComponent(slug));
+      if (!box.isConnected) return;
+      localStorage.setItem("dongrun:comments:" + slug, JSON.stringify(j.list));
+      const typed = box.querySelector("#cmtIn")?.value || "";
+      box.innerHTML = commentsHtml(slug); bindComments(slug, box, epNo, true);
+      box.querySelector("#cmtIn").value = typed;
+    } catch (_) {}
+  }
+  function bindComments(slug, box, epNo, synced) {
+    if (!synced) syncComments(slug, box, epNo);
     const redraw = (keep) => { box.innerHTML = commentsHtml(slug); bindComments(slug, box, epNo); if (keep) box.querySelector("#cmtIn").value = keep; };
     const typed = () => box.querySelector("#cmtIn").value;
     box.querySelector("#cmtForm").addEventListener("submit", (e) => {
       e.preventDefault();
       const v = typed().trim();
       if (!v) return;
+      if (!Auth.user()) return toast("Masuk dulu untuk komen");
+      Auth.call("comments", { slug, text: v, ep: String(epNo || "") }).then(() => syncComments(slug, box, epNo)).catch((err) => toast(err.message));
       S.addComment(slug, v, epNo);
       cmtSort = "new"; // komentar baru langsung kelihatan di atas
       redraw();
@@ -567,6 +599,8 @@
     box.querySelector(".cmts").addEventListener("click", (e) => {
       const b = e.target.closest("button.like");
       if (!b) return;
+      if (!Auth.user()) return toast("Masuk dulu untuk suka komen");
+      Auth.call("like", { slug, t: +b.dataset.t }).catch((err) => toast(err.message));
       S.likeComment(slug, +b.dataset.t);
       redraw(typed());
     });
@@ -653,7 +687,6 @@
             ${next[0] ? `<a class="w-step go" href="#/watch/${encodeURIComponent(next[0].slug)}"><span>Next Ep</span>${I.chev}</a>` : `<span class="w-step off"><span>Next Ep</span>${I.chev}</span>`}
           </div>
           <div class="toggle-row card-row"><span><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg>Auto Next Episode</span><label class="sw"><input type="checkbox" id="autoNext" ${S.autoNext() ? "checked" : ""}><i></i></label></div>
-          <div class="toggle-row card-row"><span><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>Sekat pop-up iklan</span><label class="sw"><input type="checkbox" id="blockPop" ${S.settings().blockPop ? "checked" : ""}><i></i></label></div>
 
           <div class="sec-head w-sec"><h2>Episode</h2>${seriesSlug ? `<a href="#/anime/${encodeURIComponent(seriesSlug)}">Detail siri ${I.chev}</a>` : ""}</div>
           <div id="wEps">${sorted.length ? episodeGrid(sorted, epSlug, "round") : R.empty("Daftar episode tidak tersedia.")}</div>
@@ -766,7 +799,7 @@
           return;
         }
         const fr = document.createElement("iframe");
-        fr.id = "frame"; if (S.settings().blockPop) fr.setAttribute("sandbox", SANDBOX);
+        fr.id = "frame"; fr.setAttribute("sandbox", SANDBOX);
         fr.allow = "autoplay; fullscreen; picture-in-picture"; fr.allowFullscreen = true; fr.referrerPolicy = "strict-origin-when-cross-origin";
         fr.src = withApi(url);
         playerBox.prepend(fr);
@@ -779,20 +812,21 @@
       document.getElementById("fsBtn").addEventListener("click", async () => {
         if (livePlayer) return livePlayer.toggleFs();
         const box = document.getElementById("player"), go = box.requestFullscreen || box.webkitRequestFullscreen;
-        if (!go) return toast("Pakai tombol layar penuh di pemutar");
-        try { await go.call(box); await screen.orientation.lock("landscape"); } catch (_) {}
-      });
-      document.getElementById("blockPop").addEventListener("change", (e) => {
-        S.setSetting("blockPop", e.target.checked);
-        const fr = document.getElementById("frame");
-        if (!fr) return;
-        if (e.target.checked) fr.setAttribute("sandbox", SANDBOX); else fr.removeAttribute("sandbox");
-        fr.src = fr.getAttribute("src");
+        const fake = () => { // iPhone / pelayar tanpa Fullscreen API: putar dengan CSS
+          box.classList.add("fr-fake");
+          const x = document.createElement("button"); x.className = "fr-x"; x.textContent = "✕";
+          x.onclick = () => { box.classList.remove("fr-fake"); x.remove(); };
+          box.appendChild(x);
+        };
+        if (!go) return fake();
+        try { await go.call(box); } catch (_) { return fake(); }
+        try { await screen.orientation.lock("landscape"); } catch (_) {}
       });
       document.getElementById("autoNext").addEventListener("change", (e) => S.setAutoNext(e.target.checked));
 
       // auto-next: dengarkan event "ended" dari pemutar (jika embed mendukung)
       if (msgHandler) window.removeEventListener("message", msgHandler);
+      syncLevel();
       msgHandler = (ev) => {
         const raw = typeof ev.data === "string" ? ev.data : JSON.stringify(ev.data || "");
         if (!/event=end|"event":"end|"event":"ended|video_end|event=ended/i.test(raw)) return;
@@ -826,7 +860,7 @@
       syncSrv();
       finalize(servers.map((x) => x.url));
       done();
-    } catch (e) { if (my !== nav) return; app.innerHTML = R.pageHead("Nonton") + R.error(e.message); }
+    } catch (e) { if (my !== nav || quietRetry(e)) return; app.innerHTML = R.pageHead("Nonton") + R.error(e.message); }
   }
 
   // ---------- SCHEDULE ----------
@@ -999,9 +1033,25 @@
   }
 
   // Level: Lv. 1 + 1 per episode berbeza yang ditonton, maksimum 100.000. Developer (peran dari server) = MAX.
+  let cloudLv = 1;
+  async function syncLevel() {
+    if (!Auth.user()) return;
+    try { cloudLv = (await Auth.call("progress", { episodes: S.history().map((h) => h.episodeSlug).reverse() })).level; } catch (_) {}
+  }
+  async function leaderboard() {
+    await syncLevel();
+    const h = app.querySelector(".prof-card h1, h1");
+    if (h && Auth.user()) { const b = h.querySelector(".lv"); if (b) b.outerHTML = levelBadge(); }
+    let top;
+    try { top = (await Auth.call("leaderboard")).top; } catch (_) { return; }
+    if (!/^#\/profile$/.test(location.hash) || app.querySelector(".lb")) return;
+    const pod = [1, 0, 2].filter((i) => top[i]).map((i) => `<div class="lb-p p${i + 1}"><b>#${i + 1}</b><span>${R.esc(top[i].name)}</span><small>Lv. ${top[i].level}</small></div>`).join("");
+    const rest = top.slice(3).map((u, i) => `<li style="animation-delay:${i * 70}ms"><b>#${i + 4}</b><span>${R.esc(u.name)}</span><small>Lv. ${u.level}</small></li>`).join("");
+    app.insertAdjacentHTML("beforeend", `<section class="lb"><h2>Leaderboard Top 10</h2>${top.length ? `<div class="lb-pod">${pod}</div><ol>${rest}</ol>` : `<p class="muted">Belum ada peserta.</p>`}</section>`);
+  }
   const levelBadge = () => {
     if (Auth.isDev()) return `<span class="lv lv-dev">Lv. MAX • ✓ Developer</span>`;
-    const lv = Math.min(100000, 1 + S.totalWatched());
+    const lv = Math.min(100000, Math.max(cloudLv, 1 + S.totalWatched()));
     const tier = lv >= 50000 ? 5 : lv >= 10000 ? 4 : lv >= 1000 ? 3 : lv >= 100 ? 2 : 1;
     return `<span class="lv lv-${tier}">Lv. ${lv.toLocaleString("id-ID")}</span>`;
   };
@@ -1052,6 +1102,7 @@
       if (act === "theme") sheet("Tema Aplikasi", THEMES, st.theme, (v) => { S.setSetting("theme", v); applyTheme(); viewProfile(params); });
       if (act === "logout" && confirm("Keluar dari akun? (watchlist & riwayat di perangkat ini tetap tersimpan)")) { Auth.logout(); toast("Berhasil keluar"); viewProfile(new URLSearchParams()); }
     }));
+    leaderboard();
     done();
   }
   const GEAR = `<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.6-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/>`;
@@ -1225,15 +1276,11 @@
     applyTheme();
     route();
     Auth.refresh().then((u) => { if (u && /^#\/profile/.test(location.hash)) route(); }); // peran dari server (non-blocking)
-    // Splash = layar pertama saat aplikasi dibuka (latar: img/splash-bg.jpg). Tampil sekali per sesi.
+    // v52: splash 1.5 saat (sekali per sesi)
     const splash = document.getElementById("splash");
     let seen = false;
     try { seen = sessionStorage.getItem("dr:splash") === "1"; sessionStorage.setItem("dr:splash", "1"); } catch (_) {}
     if (seen) { splash.remove(); return; }
-    const t0 = Date.now(), img = splash.querySelector("img");
-    const hide = () => {
-      setTimeout(() => { splash.classList.add("hide"); setTimeout(() => splash.remove(), 600); }, Math.max(0, 1800 - (Date.now() - t0)));
-    };
-    if (img && !img.complete) { img.addEventListener("load", hide); img.addEventListener("error", hide); setTimeout(hide, 4000); } else hide();
+    setTimeout(() => { splash.classList.add("hide"); setTimeout(() => splash.remove(), 350); }, 1500);
   });
 })();

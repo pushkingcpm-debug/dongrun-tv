@@ -80,20 +80,29 @@ const DongRunAPI = (() => {
     if (hit && Date.now() - hit.t < CACHE_TTL) return Promise.resolve(hit.v);
     if (inflight.has(key)) return inflight.get(key);
     const p = (async () => {
-      const tries = opt.tries || 2, timeout = opt.timeout || 15000;
+      // v52: retry senyap. Pusingan 1 cuba semua laluan; kalau gagal sementara (lambat / 5xx / rangkaian), tunggu lalu ulang
+      // dengan had masa lebih panjang. 403 / 429 / 503 TIDAK diulang (boleh buat IP pengguna kena block).
+      const rounds = opt.tries === 1 ? 1 : 3, base = opt.timeout || 9000;
       const order = ORIGINS.map((_, i) => i).sort((a, b) => (a === originIdx ? -1 : b === originIdx ? 1 : a - b));
-      let lastErr;
-      for (const oi of order) {
-        const url = ORIGINS[oi] + ROOT[src] + path;
-        for (let n = 0; n < tries; n++) {
+      const skip = new Set();
+      let lastErr, blocked = false;
+      for (let round = 0; round < rounds; round++) {
+        let transient = false;
+        for (const oi of order) {
+          if (skip.has(oi)) continue;
+          const url = ORIGINS[oi] + ROOT[src] + path;
           try {
-            const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(timeout), referrerPolicy: "no-referrer" }); // hanya header "aman-CORS" → tanpa preflight
-            if (res.status === 403) { const e = new Error(`API ditolak (403) ${path}`); e.nextOrigin = true; throw e; } // IP diblokir sumber → coba jalur lain
-            if (res.status === 404) { const e = new Error(`API 404 ${path}`); e.terminal = true; throw e; }
-            if (res.status === 429 || res.status === 503) { const e = new Error(`API sibuk/diblokir (${res.status}) ${path}`); e.nextOrigin = true; throw e; } // jangan diulang (memperparah blokir) → langsung pakai cache lama kalau ada
+            const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(base + round * 4000), referrerPolicy: "no-referrer" }); // hanya header "aman-CORS" → tanpa preflight
+            if ([403, 429, 503].includes(res.status)) { skip.add(oi); blocked = true; const e = new Error(`API sibuk/diblokir (${res.status}) ${path}`); e.blocked = true; throw e; }
+            if (res.status === 404) {
+              skip.add(oi);
+              const e = new Error(`API 404 ${path}`);
+              e.terminal = /json/i.test(res.headers.get("content-type") || ""); // 404 HTML = proxy tak wujud di hos ini → cuba laluan lain
+              throw e;
+            }
             if (!res.ok) throw new Error(`API ${res.status} ${path}`);
             let json;
-            try { json = await res.json(); } catch (_) { const e = new Error("Bukan JSON dari " + url); e.nextOrigin = true; throw e; }
+            try { json = await res.json(); } catch (_) { skip.add(oi); throw new Error("Bukan JSON dari " + url); }
             if (json && (json.success === false || json.status === "error" || json.error === true)) throw new Error((json && json.message) || "API returned an error");
             cache.set(key, { v: json, t: Date.now() });
             lsSet(key, json);
@@ -102,11 +111,13 @@ const DongRunAPI = (() => {
           } catch (e) {
             lastErr = e;
             if (e.terminal) throw e;
-            if (e.nextOrigin || e instanceof TypeError || e.name === "TimeoutError" || e.name === "AbortError") break; // origin ini tidak terjangkau → yang lain
-            if (n < tries - 1) await sleep(700);
+            if (!skip.has(oi)) transient = true;
           }
         }
+        if (!transient || blocked || round === rounds - 1) break;
+        await sleep(800 * (round + 1));
       }
+      if (blocked && lastErr) lastErr.blocked = true;
       const stale = lsGet(key);
       if (stale) return stale;
       throw lastErr || new Error("API tidak terjangkau");
@@ -135,6 +146,7 @@ const DongRunAPI = (() => {
           const json = await getJson(src, fill(cands[ci], vars), opt);
           lastJson = json;
           if (ok(json)) { chosen[k] = ci; return json; }
+          if (limited) cache.delete(src + fill(cands[ci], vars)); // jawapan kosong jangan disimpan — cubaan seterusnya minta semula
         } catch (e) { lastErr = e; }
       }
     } finally { if (limited) release(); }
@@ -161,12 +173,13 @@ const DongRunAPI = (() => {
     if (!(it.episodes && it.episodes.length) && !it.episodeCount && m.n) it.episodeCount = m.n;
     if (!it.latestEpisode && m.n) it.latestEpisode = String(m.n);
     if (!it.synopsis && m.syn) it.synopsis = m.syn;
+    if (!it.status && m.st) it.status = m.st;
     if (!(it.genres && it.genres.length) && m.g && m.g.length) it.genres = m.g;
     return it;
   }
   function saveMeta(slug, live) {
     if (!live) return;
-    const m = { image: live.image || "", n: maxEp(live.episodes), g: (live.genres || []).slice(0, 4), syn: String(live.synopsis || "").slice(0, 400) };
+    const m = { image: live.image || "", n: maxEp(live.episodes), g: (live.genres || []).slice(0, 4), syn: String(live.synopsis || "").slice(0, 400), st: String(live.status || "") };
     if (!m.image && !m.n) return; // tak ada yang berguna
     metaMap[slug] = m;
     try { localStorage.setItem(META, JSON.stringify(metaMap)); } catch (_) {}
@@ -202,6 +215,7 @@ const DongRunAPI = (() => {
     .replace(/(\d)[.,\s](?=\d{3}\b)/g, "$1")
     .replace(/[\[(][^\])]*\b(sub(title)?|indo(nesia)?|episode|eps?|batch|season|s\d+)\b[^\])]*[\])]/g, " ")
     .replace(/\b(subtitle\s+indonesia|sub\s+indo(nesia)?|sub\s*indo|episode\s+\d+.*|eps?\s*\d+.*)$/g, " ")
+    .replace(/\b(season\s*0?1|1st\s+season)\b/g, " ")
     .replace(/&/g, "and").replace(/[^a-z0-9]/g, "");
 
   // ---------- v38: judul "induk" tanpa episode (disembunyikan) ----------
@@ -315,7 +329,7 @@ const DongRunAPI = (() => {
     else if (repeats(rows)) rows.length = 0; // semua calon mengulang halaman 1 → sudah habis
     const out = clean(rows).map((x) => live(x, src));
     // v42: API Anime tak hantar medan status → tab "Anime" (ongoing) = ONGOING, "Anime Tamat" (completed) = COMPLETED, supaya lencana sekata dengan Donghua
-    if (src === "anime" && (kind === "ongoing" || kind === "completed")) out.forEach((x) => { x.status = kind === "completed" ? "Completed" : "Ongoing"; });
+    if (kind === "ongoing" || kind === "completed") out.forEach((x) => { if (!x.status) x.status = kind === "completed" ? "Completed" : "Ongoing"; });
     const info = Sanka.pageInfo(json);
     Object.defineProperty(out, "hasNext", { value: rows.length === 0 ? false : info.hasNext, enumerable: false }); // true | false | null (tak diketahui)
     return out;
@@ -525,8 +539,11 @@ const DongRunAPI = (() => {
         }
       }
       let w;
-      try { w = Sanka.normWatch(await call(src, "episode", { slug: s })); }
-      catch (_) { throw new Error("Server video sedang sibuk. Coba lagi sebentar lagi."); }
+      const hasVideo = (j) => Sanka.normWatch(j).streams.length > 0;
+      try {
+        w = Sanka.normWatch(await call(src, "episode", { slug: s }, hasVideo));
+        if (!w.streams.length) { await sleep(1200); w = Sanka.normWatch(await call(src, "episode", { slug: s }, hasVideo)); }
+      } catch (e) { const err = new Error("Server video sedang sibuk. Coba lagi sebentar lagi."); err.blocked = e.blocked; throw err; }
       let series = w.series && w.series.slug ? { slug: pre + w.series.slug, title: w.series.title } : null;
       if (!series) {
         const m = !anime && slugPrefixMatch(s, L);
