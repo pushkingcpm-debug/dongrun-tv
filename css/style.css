@@ -795,3 +795,10 @@ body[data-mode="home"] .app{display:flow-root}
 .orn .fx-shine{animation:fxShine 2.6s ease-in-out infinite alternate}
 @keyframes fxPulse{from{opacity:.5;transform:scale(.95)}to{opacity:1;transform:scale(1.06)}}
 @keyframes fxShine{from{opacity:.72}to{opacity:1}}
+
+/* v60: susunan episod (Terlama | Terbaru) + Rekomendasi Serupa */
+.ep-order{display:inline-flex;padding:3px;margin-bottom:10px;border-radius:18px;background:var(--s2);border:1px solid var(--line)}
+.ep-order button{background:none;border:0;min-height:30px;padding:6px 14px;border-radius:15px;font-size:12px;font-weight:600;color:var(--dim)}
+.ep-order button.on{background:var(--red);color:#fff}
+.w-similar:empty{min-height:1px}
+.w-similar{margin-top:8px}

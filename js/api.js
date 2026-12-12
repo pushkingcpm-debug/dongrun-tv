@@ -54,7 +54,7 @@ const DongRunAPI = (() => {
   const srcOf = (s) => (isKuindo(s) ? "kuindo" : String(s || "").startsWith(AP) ? "anime" : isHub(s) ? "donghub" : "donghua");
   const PFX = { anime: AP, kuindo: KP, donghub: HP, donghua: "" };
 
-  const LOCAL_URL = "data/donghua.json";
+  const LOCAL_URL = "/data/donghua.json";
   const cache = new Map();
   const CACHE_TTL = 5 * 60 * 1000;
   const LS = "dr:c:";
@@ -74,20 +74,39 @@ const DongRunAPI = (() => {
 
   // satu permintaan JSON: cuba origin pilihan dulu; TypeError (CORS/rangkaian) atau bukan JSON → origin berikutnya; 429/5xx → ulang
   const inflight = new Map();
-  // v56: maks 3 permintaan serentak (Home minta banyak senarai sekali gus); masa tunggu bermula selepas dapat giliran
-  let netActive = 0; const netQueue = [];
-  const limitedFetch = async (url, ms) => {
-    if (netActive >= 3) await new Promise((ok) => netQueue.push(ok)); else netActive++;
+  // v60: maks 3 permintaan serentak DENGAN keutamaan. Permintaan yang pengguna tunggu (halaman dibuka) sentiasa
+  // mendahului kerja latar (lencana kad, semakan episod, prefetch); kerja latar tak boleh guna slot terakhir.
+  function gate(max) {
+    let active = 0; const queue = [];
+    const pump = () => {
+      while (queue.length && active < max) {
+        let i = queue.findIndex((q) => !q.flag.bg);
+        if (i < 0) { if (active >= max - 1) return; i = 0; }
+        active++; queue.splice(i, 1)[0].ok();
+      }
+    };
+    return { enter: (flag) => new Promise((ok) => { queue.push({ flag, ok }); pump(); }), leave: () => { active--; pump(); }, pump };
+  }
+  const net = gate(3);
+  const flags = new Map(); // kunci permintaan aktif → { bg }, supaya permintaan latar boleh dinaikkan keutamaannya
+  const limitedFetch = async (url, ms, flag) => {
+    await net.enter(flag);
     try {
       const r = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(ms), referrerPolicy: "no-referrer" }); // hanya header "aman-CORS" → tanpa preflight
       return new Response(await r.text(), { status: r.status, headers: r.headers });
-    } finally { const next = netQueue.shift(); if (next) next(); else netActive--; }
+    } finally { net.leave(); }
   };
   function getJson(src, path, opt = {}) {
     const key = src + path;
     const hit = cache.get(key);
     if (hit && Date.now() - hit.t < CACHE_TTL) return Promise.resolve(hit.v);
-    if (inflight.has(key)) return inflight.get(key);
+    if (inflight.has(key)) {
+      const fl = flags.get(key);
+      if (fl && fl.bg && !opt.bg) { fl.bg = false; net.pump(); }
+      return inflight.get(key);
+    }
+    const flag = { bg: !!opt.bg };
+    flags.set(key, flag);
     const p = (async () => {
       // v52: retry senyap. Pusingan 1 cuba semua laluan; kalau gagal sementara (lambat / 5xx / rangkaian), tunggu lalu ulang
       // dengan had masa lebih panjang. 403 / 429 / 503 TIDAK diulang (boleh buat IP pengguna kena block).
@@ -101,7 +120,7 @@ const DongRunAPI = (() => {
           if (skip.has(oi)) continue;
           const url = ORIGINS[oi] + ROOT[src] + path;
           try {
-            const res = await limitedFetch(url, base + round * 4000);
+            const res = await limitedFetch(url, base + round * 4000, flag);
             if ([403, 429, 503].includes(res.status)) { skip.add(oi); blocked = true; const e = new Error(`API sibuk/diblokir (${res.status}) ${path}`); e.blocked = true; throw e; }
             if (res.status === 404) {
               skip.add(oi);
@@ -130,15 +149,13 @@ const DongRunAPI = (() => {
       const stale = lsGet(key);
       if (stale) return stale;
       throw lastErr || new Error("API tidak terjangkau");
-    })().finally(() => inflight.delete(key));
+    })().finally(() => { inflight.delete(key); flags.delete(key); });
     inflight.set(key, p);
     return p;
   }
 
   // /detail & /episode: maks 2 serentak (anti-spam di sumber)
-  let active = 0; const waiting = [];
-  const slot = () => new Promise((ok) => { const go = () => { active++; ok(); }; active < 2 ? go() : waiting.push(go); });
-  const release = () => { active--; const n = waiting.shift(); if (n) n(); };
+  const heavy = gate(2);
 
   // call(src, kind, vars, ok): cuba setiap calon path untuk `kind`; `ok(json)` menilai respons (kosong → calon berikutnya)
   const chosen = {};
@@ -148,7 +165,7 @@ const DongRunAPI = (() => {
     const order = cands.map((_, i) => i).sort((a, b) => (a === chosen[k] ? -1 : b === chosen[k] ? 1 : a - b));
     let lastErr, lastJson;
     const limited = kind === "detail" || kind === "episode";
-    if (limited) await slot();
+    if (limited) await heavy.enter({ bg: !!opt.bg });
     try {
       for (const ci of order) {
         try {
@@ -158,7 +175,7 @@ const DongRunAPI = (() => {
           if (limited) cache.delete(src + fill(cands[ci], vars)); // jawapan kosong jangan disimpan — cubaan seterusnya minta semula
         } catch (e) { lastErr = e; }
       }
-    } finally { if (limited) release(); }
+    } finally { if (limited) heavy.leave(); }
     if (lastJson !== undefined) return lastJson; // respons ada tapi "kosong" (mis. halaman terakhir)
     throw lastErr || new Error("API tidak terjangkau");
   }
@@ -331,10 +348,10 @@ const DongRunAPI = (() => {
   // halaman 1 setiap senarai diingat (slug pertama + semua slug) → calon path yang mengabaikan nomor halaman (balik ke halaman 1) dikesan & dilewati
   const page1 = new Map();
   const sigOf = (rows) => rows.map((x) => x.slug).join("|");
-  const liveList = async (src, kind, vars, all = false) => {
+  const liveList = async (src, kind, vars, all = false, opt = {}) => {
     const k = src + ":" + kind + ":" + (vars.slug || "");
     const repeats = (rows) => { const f = page1.get(k); return vars.p > 1 && !!f && rows.length > 0 && (sigOf(rows) === f.sig || rows.every((x) => f.slugs.has(x.slug))); };
-    const json = await call(src, kind, vars, (j) => { const rows = Sanka.normList(j, all); return vars.p > 1 ? !repeats(rows) : rows.length > 0; }); // p>1: balasan kosong = akhir senarai (jangan coba calon lain, bisa salah path); mengulang hal.1 = calon ini tak paham nomor halaman
+    const json = await call(src, kind, vars, (j) => { const rows = Sanka.normList(j, all); return vars.p > 1 ? !repeats(rows) : rows.length > 0; }, opt); // p>1: balasan kosong = akhir senarai (jangan coba calon lain, bisa salah path); mengulang hal.1 = calon ini tak paham nomor halaman
     const rows = Sanka.normList(json, all);
     if (!(vars.p > 1)) { if (rows.length) page1.set(k, { sig: sigOf(rows), slugs: new Set(rows.map((x) => x.slug)) }); }
     else if (repeats(rows)) rows.length = 0; // semua calon mengulang halaman 1 → sudah habis
@@ -443,10 +460,10 @@ const DongRunAPI = (() => {
       [...dl, ...loc, ...al, ...kl].forEach((x) => { if (!seen.has(x.slug)) { seen.add(x.slug); out.push(x); } });
       return dedupe(out);
     },
-    async detail(slug) {
+    async detail(slug, opt = {}) {
       if (isAnime(slug) || isHub(slug)) { // anime~ / kuindo~ / hub~
         const xs = srcOf(slug), xp = PFX[xs];
-        const json = await call(xs, "detail", { slug: rawSlug(slug) }, (j) => !!Sanka.normDetail(j).title);
+        const json = await call(xs, "detail", { slug: rawSlug(slug) }, (j) => !!Sanka.normDetail(j).title, opt);
         const d = Sanka.normDetail(json);
         if (!d.title) throw new Error("Judul tidak ditemukan");
         const o = { ...d, slug, type: xs === "anime" || xs === "kuindo" ? "Anime" : (d.type || "Donghua"), src: xs, episodes: d.episodes.map((e) => ({ ...e, slug: xp + e.slug })) };
@@ -460,7 +477,7 @@ const DongRunAPI = (() => {
       let lv = null;
       if (!it || !(it.episodes && it.episodes.length)) {
         const tryGet = async (s) => {
-          const raw = await call("donghua", "detail", { slug: s }, (j) => !!Sanka.normDetail(j).title);
+          const raw = await call("donghua", "detail", { slug: s }, (j) => !!Sanka.normDetail(j).title, opt);
           const d = Sanka.normDetail(raw); if (!d.title) throw new Error("kosong");
           if (!d.episodes.length) { // diagnosa: tempel keluaran ini kalau tombol "Belum ada episode" muncul padahal judulnya punya episode
             const keys = (o, dep = 0) => (o && typeof o === "object" && dep < 3 ? Object.fromEntries(Object.keys(o).slice(0, 25).map((k) => [k, Array.isArray(o[k]) ? `array(${o[k].length})` : typeof o[k] === "object" ? keys(o[k], dep + 1) : typeof o[k]])) : typeof o);
@@ -502,7 +519,7 @@ const DongRunAPI = (() => {
       const todo = L.items.filter((i) => !i.image && !metaMap[i.slug]).slice(0, max);
       let done = 0;
       for (const it of todo) {
-        try { await this.detail(it.slug); done++; } catch (_) {}
+        try { await this.detail(it.slug, { bg: true }); done++; } catch (_) {}
         await sleep(1500);
       }
       return done;
@@ -514,7 +531,7 @@ const DongRunAPI = (() => {
       const gone = [];
       for (const x of todo) {
         probed.add(x.slug);
-        try { await this.detail(x.slug); } catch (_) {}
+        try { await this.detail(x.slug, { bg: true }); } catch (_) {}
         if (isEmptySlug(x.slug)) gone.push(x.slug);
         await sleep(1500);
       }
@@ -555,6 +572,43 @@ const DongRunAPI = (() => {
         const ep = d.episodes.find((e) => parseFloat(e.episode) === parseFloat(epNo));
         return ep ? await streams(ep.slug) : [];
       } catch (_) { return []; }
+    },
+
+    // v60: senarai episod NYATA daripada sumber kembar (Anichin ↔ Donghub) untuk ganti episod pudar (dijana).
+    // Hanya tajuk yang sama DAN musim yang sama diterima, supaya nombor episod tidak bercampur.
+    async twinEpisodes(slug, title) {
+      const from = srcOf(slug);
+      if ((from !== "donghua" && from !== "donghub") || !title) return [];
+      const to = from === "donghua" ? "donghub" : "donghua";
+      const o = { timeout: 9000, tries: 1, bg: true };
+      const bare = (t) => String(t || "").replace(/\([^)]*\)|\[[^\]]*\]/g, " ");
+      const key = (t) => { const s = seasonInfo(t); return titleKey(bare(t).replace(/\b(season\s*\d+|\d+(st|nd|rd|th)\s+season|s\d+)\b/gi, " ")) + ":" + s.n; };
+      const want = key(title);
+      const load = async (s) => {
+        const d = Sanka.normDetail(await call(to, "detail", { slug: s }, (j) => !!Sanka.normDetail(j).title, o));
+        return key(d.title) === want ? d.episodes.map((e) => ({ ...e, slug: PFX[to] + e.slug })) : [];
+      };
+      try { const x = await load(rawSlug(slug)); if (x.length) return x; } catch (_) {}
+      try {
+        const q = bare(title).replace(/\b(subtitle indonesia|sub indo|season\s*\d+)\b/gi, " ").replace(/\s+/g, " ").trim();
+        const found = Sanka.normList(await call(to, "search", { q }, () => true, o)).find((x) => key(x.title) === want);
+        return found && found.slug !== rawSlug(slug) ? await load(found.slug) : [];
+      } catch (_) { return []; }
+    },
+
+    // v60: "Rekomendasi Serupa" — ikut genre pertama/kedua; kalau kosong → senarai sedang tayang
+    async similar(slug, title, genres) {
+      const anime = isAnime(slug);
+      const o = { timeout: 9000, tries: 1, bg: true };
+      const self = titleKey(title), seen = new Set([self]), out = [];
+      const take = (list) => list.forEach((x) => { const k = titleKey(x.title) || x.slug; if (x.slug !== slug && !seen.has(k)) { seen.add(k); out.push(x); } });
+      const gs = (genres || []).map((g) => String(g).trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")).filter(Boolean).slice(0, 2);
+      for (const g of gs) {
+        if (out.length >= 8) break;
+        try { take(await liveList(anime ? "kuindo" : "donghub", "genre", { slug: g, p: 1 }, true, o)); } catch (_) {}
+      }
+      if (out.length < 6) { try { take(await listAny(anime ? "anime" : "ongoing", 1)); } catch (_) {} }
+      return out.slice(0, 12);
     },
 
     async episode(slug) {

@@ -1,7 +1,7 @@
 /* DongRun — pemain custom: Artplayer (enjin) + hls.js + overlay kontrol sendiri.
    Hanya untuk sumber langsung (.m3u8 / .mp4 / .webm). Embed iframe tidak bisa dikontrol dari luar. */
 const DongRunPlayer = (() => {
-  const VENDOR = "js/vendor/";
+  const VENDOR = "/js/vendor/";
   const loaded = {};
   const load = (src) => loaded[src] || (loaded[src] = new Promise((ok, err) => {
     const s = document.createElement("script");

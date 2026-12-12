@@ -57,7 +57,7 @@ async function fetchUpstream(target) {
   return { status: [403, 429, 503].includes(last.status) ? 503 : 502, body: JSON.stringify({ success: false, status: "error", message: last.msg }), type: "application/json", fail: true };
 }
 
-module.exports = async (req, res) => {
+const handler = async (req, res) => {
   for (const [k, v] of Object.entries(CORS)) res.setHeader(k, v);
   if (req.method === "OPTIONS") { res.status(204).end(); return; }
   if (req.method !== "GET" && req.method !== "HEAD") { res.status(405).end("method not allowed"); return; }
@@ -76,3 +76,7 @@ module.exports = async (req, res) => {
   if (out.fail && out.status === 503) res.setHeader("Retry-After", "30");
   res.status(out.status).send(out.body);
 };
+
+module.exports = handler;
+module.exports.fetchUpstream = fetchUpstream;
+module.exports.ORIGIN = ORIGIN;

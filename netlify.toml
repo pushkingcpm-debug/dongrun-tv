@@ -19,3 +19,10 @@
   to = "https://www.sankavollerei.web.id/anime/:splat"
   status = 200
   force = true
+
+
+# v60: laluan /anime/:slug → app (meta dinamik penuh hanya di Vercel)
+[[redirects]]
+  from = "/anime/*"
+  to = "/index.html"
+  status = 200

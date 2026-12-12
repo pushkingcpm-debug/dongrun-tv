@@ -57,7 +57,7 @@ const DongRunRender = (() => {
     if (!detailCache.has(key)) {
       detailCache.set(key, (async () => {
         let u = "";
-        if (slug) { try { u = imgOf(await DongRunAPI.detail(slug)); } catch (_) {} }
+        if (slug) { try { u = imgOf(await DongRunAPI.detail(slug, { bg: true })); } catch (_) {} }
         return u;
       })());
     }
@@ -147,7 +147,7 @@ const DongRunRender = (() => {
       if (!el.isConnected) continue;
       budget--;
       try {
-        const d = await DongRunAPI.detail(el.dataset.fill);
+        const d = await DongRunAPI.detail(el.dataset.fill, { bg: true });
         const k = statusKind(d.status), eps = d.episodes || [];
         const nums = eps.map((e) => parseFloat(epNum(e.episode))).filter(Number.isFinite);
         const n = nums.length ? Math.max(...nums) : eps.length;

@@ -33,5 +33,5 @@ module.exports = async (req, res) => {
     const r = await fetch(SITE + "/anime/donghua/ongoing/1", { headers: H, signal: AbortSignal.timeout(8000) });
     sanka = { status: r.status, snippet: (await r.text()).slice(0, 160) };
   } catch (e) { sanka = { error: String(e.message) }; }
-  res.status(200).json({ proxy: "aktif (vercel)", version: 59, dl: true, stream: true, sanka });
+  res.status(200).json({ proxy: "aktif (vercel)", version: 60, dl: true, stream: true, sanka });
 };

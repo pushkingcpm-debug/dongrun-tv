@@ -1,3 +1,12 @@
+## v60 — sedia untuk public
+**Wajib deploy semula ke Vercel** (ada fungsi baharu `api/page.js`, `api/sitemap.js` dan `vercel.json` berubah).
+- **Home**: senarai Donghua + Anime dimuat serentak & disimpan (`dr:home`), poster Anime dipanaskan; tab Semua/Donghua/Anime terus keluar.
+- **Keutamaan rangkaian**: halaman yang dibuka mendahului kerja latar (lencana kad, semakan episod).
+- **Episod**: episod pudar (dijana) diganti dengan episod nyata daripada sumber kembar (tajuk & musim mesti sama); 30 siri terakhir di-cache (`dr:det:*`). Kalau kedua-dua sumber tiada, ia kekal pudar.
+- **Tonton**: tunggu maks 2.5s untuk fail langsung sumber kembar sebelum guna iframe; penapis Terlama | Terbaru; Rekomendasi Serupa.
+- **SEO**: `/anime/:slug` (meta dinamik), `/sitemap.xml`, `robots.txt`, canonical + OpenGraph. Domain ditetapkan dalam `index.html`, `robots.txt`, `js/app.js`, `api/page.js`, `api/sitemap.js`.
+- **Semak satu siri**: `/api/health?d=<slug>&s=donghua` → jumlah episod yang sumber beri.
+
 ## v59
 - **4 bingkai baharu** (semua terbuka untuk Developer): Gerhana Bulan Darah (Lv. 300), Sayap Malaikat Jatuh (Lv. 750), Pedang Dewa Langit (Lv. 1500), Raja Iblis Abadi (Lv. 3500). `FRAME_LIST` + `GLOW` di `js/app.js`, `FRAME_REQ` di `api/auth.js` (wajib deploy semula supaya server terima bingkai 11–14; Developer kini boleh simpan bingkai Infinity).
 - **Ralat lebih stabil**: `API.episode` cuba 3 kali (jeda 1.2s/2.5s) lalu cuba sumber kembar sebelum mengalah; retry senyap bertingkat 2s/4s/7s (maks 3, sekatan 403/429/503 hanya 1 kali selepas 6s) di Detail, Tonton, Home & senarai; tiada sumber → 1 ambil semula; mesej teknis (HTTP/JSON/timeout) disembunyikan, butang "Coba lagi" memuat semula halaman semasa. Semua server gagal → kad "Coba lagi" di pemain (bukan toast).

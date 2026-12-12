@@ -109,7 +109,83 @@
   // v59: susun nombor episod benar 1, 2, 3 … (ascending). "Episode 28" / "28" / "12.5" dibaca; yang tiada nombor (Movie, OVA…) di belakang ikut urutan asal.
   const epVal = (e) => { const m = String(e && e.episode != null ? e.episode : "").trim().match(/^(?:episode|eps?)?[\s._-]*(\d+(?:\.\d+)?)(?!\d)/i); return m ? parseFloat(m[1]) : NaN; };
   const sortEps = (list) => (list || []).map((e, i) => [e, i, epVal(e)]).sort((a, b) => { const x = a[2], y = b[2], nx = Number.isNaN(x), ny = Number.isNaN(y); if (nx && ny) return a[1] - b[1]; if (nx) return 1; if (ny) return -1; return x - y || a[1] - b[1]; }).map((t) => t[0]);
-  const fullDetail = async (slug) => { const d = await API.detail(slug); return d && Array.isArray(d.episodes) ? { ...d, episodes: sortEps(dedupeEpisodes(d.episodes)) } : d; };
+  // v60: cache senarai episod gabungan (30 siri terakhir) → Detail/Tonton dibuka semula terus penuh, disegarkan di latar
+  const DET = "dr:det:", DET_IDX = "dr:det-idx", DET_MAX = 30;
+  const readJson = (k, def) => { try { return JSON.parse(localStorage.getItem(k)) || def; } catch (_) { return def; } };
+  const detMem = new Map();
+  const detGet = (slug) => detMem.get(slug) || readJson(DET + slug, null);
+  function detPut(slug, d) {
+    detMem.set(slug, d);
+    try {
+      const idx = [slug, ...readJson(DET_IDX, []).filter((s) => s !== slug)];
+      idx.splice(DET_MAX).forEach((s) => localStorage.removeItem(DET + s));
+      localStorage.setItem(DET_IDX, JSON.stringify(idx));
+      localStorage.setItem(DET + slug, JSON.stringify(d));
+    } catch (_) {}
+  }
+  // episod daripada sumber kembar tetap milik siri asal (riwayat, Next/Prev, senarai)
+  const OWN = "dr:own";
+  const ownerOf = (epSlug) => readJson(OWN, {})[epSlug] || "";
+  function setOwner(seriesSlug, list) {
+    const m = readJson(OWN, {});
+    let changed = false;
+    list.forEach((e) => { if (e.twin && m[e.slug] !== seriesSlug) { m[e.slug] = seriesSlug; changed = true; } });
+    if (!changed) return;
+    try { localStorage.setItem(OWN, JSON.stringify(Object.fromEntries(Object.entries(m).slice(-4000)))); } catch (_) {}
+  }
+  // ganti episod pudar (dijana) dengan episod nyata; tambah nombor yang tiada (maks 5 lebih baharu daripada sumber utama)
+  function mergeEps(main, extra) {
+    if (!extra || !extra.length) return main;
+    const byNum = new Map();
+    extra.forEach((e) => { const n = epVal(e); if (!Number.isNaN(n) && !e.synth && !byNum.has(n)) byNum.set(n, e); });
+    const realNums = main.filter((e) => !e.synth).map(epVal).filter((n) => !Number.isNaN(n));
+    if (realNums.length && !realNums.some((n) => byNum.has(n)) && !main.some((e) => e.twin)) return main; // penomboran tak sepadan → jangan campur
+    const have = new Set(), max = Math.max(0, ...main.map(epVal).filter((n) => !Number.isNaN(n)));
+    const out = main.map((e) => {
+      const n = epVal(e), r = byNum.get(n);
+      have.add(n);
+      return e.synth && r ? { ...r, episode: e.episode, synth: false, twin: true, alts: [e.slug, ...(e.alts || [])] } : e;
+    });
+    byNum.forEach((e, n) => { if (!have.has(n) && (!max || n <= max + 5)) out.push({ ...e, episode: String(n), twin: true, alts: [] }); });
+    return sortEps(out);
+  }
+  const needsTwin = (d) => {
+    const eps = d.episodes || [], nums = eps.map(epVal).filter((n) => !Number.isNaN(n));
+    return !eps.length || eps.some((e) => e.synth) || (nums.length && new Set(nums).size < Math.floor(Math.max(...nums)));
+  };
+  const epSig = (d) => (d.episodes || []).map((e) => e.slug + (e.synth ? "*" : "")).join("|");
+  const detFlight = new Map();
+  function fullDetail(slug, opt = {}) {
+    if (detFlight.has(slug)) { if (!opt.bg) API.detail(slug).catch(() => {}); return detFlight.get(slug); } // panggilan kedua menaikkan keutamaan
+    const p = (async () => {
+      let d = await API.detail(slug, opt);
+      if (!d || !Array.isArray(d.episodes)) return d;
+      d = { ...d, episodes: sortEps(dedupeEpisodes(d.episodes)) };
+      const old = detGet(slug);
+      if (old && old.episodes) d.episodes = mergeEps(d.episodes, old.episodes.filter((e) => !e.synth));
+      detPut(slug, d);
+      setOwner(slug, d.episodes);
+      return d;
+    })().finally(() => detFlight.delete(slug));
+    detFlight.set(slug, p);
+    return p;
+  }
+  // pusingan kedua: sumber kembar. Pulang detail baharu hanya kalau senarai berubah.
+  const twinFlight = new Map();
+  function upgradeDetail(slug, d) {
+    if (!d || !needsTwin(d)) return Promise.resolve(null);
+    if (twinFlight.has(slug)) return twinFlight.get(slug);
+    const p = API.twinEpisodes(slug, d.title).then((extra) => {
+      const eps = mergeEps(d.episodes || [], sortEps(dedupeEpisodes(extra)));
+      const next = { ...d, episodes: eps };
+      if (epSig(next) === epSig(d)) return null;
+      detPut(slug, next);
+      setOwner(slug, eps);
+      return next;
+    }).catch(() => null).finally(() => twinFlight.delete(slug));
+    twinFlight.set(slug, p);
+    return p;
+  }
 
   // cek apakah sebuah server benar-benar bisa diputar.
   //  - Dailymotion: tanya API publiknya (video masih ada, tidak private, boleh di-embed).
@@ -160,6 +236,7 @@
     }).catch(() => {});
   }
   const safe = (p) => p.catch(() => []);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // v59: retry senyap bertingkat (jeda 2s / 4s / 7s, maks 3 kali per halaman dalam 90s). Sekatan (403/429/503) hanya 1 kali selepas 6s.
   // 404 sebenar tidak diulang. Selepas habis → R.error() dengan butang "Coba lagi" (mesej teknis disembunyikan).
   const retryLog = new Map();
@@ -192,25 +269,58 @@
   }));
   const section = (title, href, items, icon) => (items && items.length ? R.sectionHead(title, href, "Lihat Semua", icon) + R.homeGrid(items) : "");
 
+  // v60: semua senarai (Donghua + Anime) dimuat serentak sekali gus, apa pun tab yang aktif. Disimpan dalam memori &
+  // localStorage, jadi tukar tab Semua/Donghua/Anime terus keluar; setiap rel diisi sebaik datanya sampai.
+  const HOME_KEY = "dr:home", HOME_TTL = 5 * 60 * 1000;
+  const HOME_SRC = { // turutan = turutan permintaan: Donghua & Anime diselang-seli
+    latest: () => API.list("latest", 1),
+    aOn: () => API.list("anime", 1),
+    popular: () => API.popular("all", 1),
+    aPop: () => API.list("kuindo-popular", 1),
+    ongoing: () => API.list("ongoing", 1),
+    aDone: () => API.list("anime-completed", 1),
+    completed: () => API.list("completed", 1),
+  };
+  const ANIME_KEYS = ["aOn", "aPop", "aDone"];
+  const home = { data: (readJson(HOME_KEY, {}).data) || {}, at: {}, busy: {}, paint: null };
+  const warmed = new Set();
+  function warmPosters(list) { // muat poster Anime awal supaya tab Anime tak kosong
+    (list || []).slice(0, 8).forEach((x) => {
+      const u = R.imgOf(x);
+      if (!u || warmed.has(u)) return;
+      warmed.add(u);
+      const im = new Image(); im.referrerPolicy = "no-referrer"; im.src = u;
+    });
+  }
+  function loadHome() {
+    Object.entries(HOME_SRC).forEach(([k, get]) => {
+      if (home.busy[k] || (home.at[k] && Date.now() - home.at[k] < HOME_TTL)) return;
+      home.busy[k] = get().then((list) => {
+        if (list && list.length) {
+          home.data[k] = list; home.at[k] = Date.now();
+          try { localStorage.setItem(HOME_KEY, JSON.stringify({ data: home.data })); } catch (_) {}
+          if (ANIME_KEYS.includes(k)) warmPosters(list);
+        }
+      }).catch(() => {}).finally(() => { home.busy[k] = null; if (home.paint) home.paint(); });
+    });
+  }
+
   async function viewHome() {
     const my = ++nav;
     clearInterval(heroTimer);
     setTab("home"); mode("home");
-    app.innerHTML = R.loading("Menyiapkan beranda…");
-    try {
-      const wantD = cat !== "anime", wantA = cat !== "donghua";
-      const get = (on, p) => (on ? safe(p()) : Promise.resolve([]));
-      const [latest, popular, ongoing, completed, aOn, aDone, aPop] = await Promise.all([
-        get(wantD, () => API.list("latest", 1)),
-        get(wantD, () => API.popular("all", 1)),
-        get(wantD, () => API.list("ongoing", 1)),
-        get(wantD, () => API.list("completed", 1)),
-        get(wantA, () => API.list("anime", 1)),
-        get(wantA, () => API.list("anime-completed", 1)),
-        get(wantA, () => API.list("kuindo-popular", 1)),
-      ]);
+    const cont = S.history().find((h) => cat === "all" || API.isAnime(h.slug) === (cat === "anime"));
+    app.innerHTML = `<div id="hHero"></div>${catTabs()}${cont ? continueHtml(cont) : ""}<div id="hSecs"></div>`;
+    bindCatTabs(viewHome);
+    const heroBox = document.getElementById("hHero"), secs = document.getElementById("hSecs");
+    const sigs = {};
+    let swept = false;
+    const paint = () => {
       if (my !== nav) return;
-      if (![latest, popular, ongoing, completed, aOn, aDone, aPop].some((x) => x.length)) throw new Error("Server sedang lambat.");
+      const wantD = cat !== "anime", wantA = cat !== "donghua";
+      const val = (k) => ((ANIME_KEYS.includes(k) ? wantA : wantD) ? home.data[k] || [] : []);
+      const [latest, popular, ongoing, completed, aOn, aDone, aPop] = ["latest", "popular", "ongoing", "completed", "aOn", "aDone", "aPop"].map(val);
+      const pending = Object.keys(HOME_SRC).some((k) => (ANIME_KEYS.includes(k) ? wantA : wantD) && home.busy[k]);
       const seenD = new Set(), seenA = new Set();
       const trending = API.exclude(popular.length ? popular : latest, seenD).slice(0, 10);
       const onAir = API.exclude(ongoing, seenD);
@@ -220,25 +330,47 @@
       const heroes = [];
       const aHero = animeNow.length ? animeNow : animePop;
       for (let i = 0; i < 5 && heroes.length < 5; i++) [trending[i], aHero[i]].forEach((x) => { if (x && heroes.length < 5) heroes.push(x); });
-      const cont = S.history().find((h) => cat === "all" || API.isAnime(h.slug) === (cat === "anime"));
-      app.innerHTML = `
-        ${heroes.length ? heroHtml(heroes) : ""}
-        ${catTabs()}
-        ${cont ? continueHtml(cont) : ""}
-        ${section("Trending Donghua", "#/jelajah/populer", trending, I.fire)}
-        ${section("Anime Sedang Tayang", "#/browse/anime", animeNow)}
-        ${section("Update Donghua Terbaru", "#/browse/latest", API.dedupe(latest))}
-        ${section("Donghua Sedang Tayang", "#/browse/ongoing", onAir)}
-        ${section("Anime Popular", "#/browse/kuindo-popular", animePop)}
-        ${section("Donghua Tamat", "#/browse/completed", API.dedupe(completed))}
-        ${section("Anime Tamat", "#/browse/anime-completed", API.dedupe(aDone))}
-      `;
-      bindCatTabs(viewHome);
-      if (heroes.length) startHero(heroes.length);
-      done();
-      API.prefetchMeta(6).catch(() => {});
-      sweep(trending);
-    } catch (e) { if (my !== nav || quietRetry(e)) return; app.innerHTML = catTabs() + R.error(e.message); bindCatTabs(viewHome); }
+      const rows = [
+        ["Trending Donghua", "#/jelajah/populer", trending, I.fire],
+        ["Anime Sedang Tayang", "#/browse/anime", animeNow],
+        ["Update Donghua Terbaru", "#/browse/latest", API.dedupe(latest)],
+        ["Donghua Sedang Tayang", "#/browse/ongoing", onAir],
+        ["Anime Popular", "#/browse/kuindo-popular", animePop],
+        ["Donghua Tamat", "#/browse/completed", API.dedupe(completed)],
+        ["Anime Tamat", "#/browse/anime-completed", API.dedupe(aDone)],
+      ];
+      if (!secs.childElementCount) secs.innerHTML = rows.map((_, i) => `<div data-sec="${i}"></div>`).join("") + `<div data-sec="state"></div>`;
+      let changed = false;
+      rows.forEach(([t, h, items, icon], i) => {
+        const sig = items.map((x) => x.slug + ":" + (x.latestEpisode || "")).join("|");
+        if (sigs[i] === sig) return;
+        sigs[i] = sig; changed = true;
+        secs.querySelector(`[data-sec="${i}"]`).innerHTML = section(t, h, items, icon);
+      });
+      const any = rows.some((r) => r[2].length);
+      // hero dibina sekali bila kedua-dua jenis sudah ada (atau tiada lagi yang ditunggu) supaya tidak melompat
+      const heroReady = heroes.length && (!pending || ((!wantD || trending.length) && (!wantA || aHero.length)));
+      if (heroReady && !heroBox.childElementCount) { heroBox.innerHTML = heroHtml(heroes); startHero(heroes.length); changed = true; }
+      const st = secs.querySelector('[data-sec="state"]');
+      if (!any && !pending) {
+        if (quietRetry({})) return;
+        st.innerHTML = R.error("Server sedang lambat.");
+      } else st.innerHTML = !any ? R.loading("Menyiapkan beranda…") : "";
+      if (changed) done();
+      if (!swept && trending.length) { swept = true; sweep(trending); }
+      if (!pending) prefetchSeries(heroes);
+    };
+    home.paint = paint;
+    loadHome();
+    paint();
+  }
+  // siri yang berkemungkinan besar dibuka (sambung tonton + spotlight) disiapkan di latar
+  let prefetched = false;
+  function prefetchSeries(heroes) {
+    if (prefetched || !heroes.length) return;
+    prefetched = true;
+    const slugs = [...new Set([...S.history().slice(0, 2).map((h) => h.slug), ...heroes.slice(0, 2).map((h) => h.slug)])];
+    setTimeout(async () => { for (const s of slugs) { try { await upgradeDetail(s, await fullDetail(s, { bg: true })); } catch (_) {} } }, 1500);
   }
 
   function heroHtml(items) {
@@ -475,15 +607,18 @@
     const my = nav;
     setTab(""); mode("bare");
     let tab = params.get("t") || "detail";
-    app.innerHTML = R.loading("Memuat detail…");
-    try {
-      const d = await fullDetail(slug);
-      if (my !== nav) return;
-      const eps = d.episodes || [];
+    const cached = detGet(slug);
+    let shown = null;
+    const paint = (d) => {
+      shown = d;
+      setSeo(seriesSeo(slug, d));
+      let eps = d.episodes || [];
       const item = { slug, title: d.title, image: R.imgOf(d), type: d.type, status: d.status, latestEpisode: ([...eps].reverse().find((e) => !Number.isNaN(epVal(e))) || eps[eps.length - 1] || {}).episode };
       const hist = S.history().find((h) => h.slug === slug);
-      const first = eps[0] || null;
-      const playEp = hist ? eps.find((e) => sameEp(e, hist.episodeSlug)) || first : first;
+      const playLabel = (list) => {
+        const playEp = hist ? list.find((e) => sameEp(e, hist.episodeSlug)) || list[0] : list[0];
+        return playEp ? `<a class="btn btn-red" href="#/watch/${encodeURIComponent(playEp.slug)}">${I.play} ${hist ? "Lanjut" : "Tonton"} Eps ${R.esc(playEp.episode)}</a>` : `<span class="btn btn-ghost disabled">Belum ada episode</span>`;
+      };
       const saved = S.inWatchlist(slug);
       const synopsis = Sanka.cleanSynopsis(d.synopsis, d.title) || "Sinopsis belum tersedia.";
       const genres = d.genres || [];
@@ -507,7 +642,7 @@
             <h1>${R.esc(d.title)}</h1>
             <div class="chips">${d.rating ? `<span class="chip solid">★ ${R.esc(d.rating)}</span>` : ""}<span class="chip solid">${R.esc(typeLabel(d.type))}</span>${genres.slice(0, 2).map((g) => `<span class="chip solid">${R.esc(GENRE_LABEL[g] || g)}</span>`).join("")}</div>
             <div class="d-cta">
-              ${playEp ? `<a class="btn btn-red" href="#/watch/${encodeURIComponent(playEp.slug)}">${I.play} ${hist ? "Lanjut" : "Tonton"} Eps ${R.esc(playEp.episode)}</a>` : `<span class="btn btn-ghost disabled">Belum ada episode</span>`}
+              <span id="dPlay">${playLabel(eps)}</span>
               <button type="button" class="btn btn-ghost" id="wlBtn">🔔 Watchlist</button>
             </div>
           </div>
@@ -529,15 +664,15 @@
       wl.addEventListener("click", toggleWl);
       popWl.addEventListener("click", () => { pop.hidden = true; toggleWl(); });
       document.getElementById("moreBtn").addEventListener("click", (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; });
-      document.getElementById("popCopy").addEventListener("click", async () => { pop.hidden = true; try { await navigator.clipboard.writeText(location.href); toast("Link disalin"); } catch (_) { toast("Gagal menyalin link"); } });
+      document.getElementById("popCopy").addEventListener("click", async () => { pop.hidden = true; try { await navigator.clipboard.writeText(shareUrl(slug)); toast("Link disalin"); } catch (_) { toast("Gagal menyalin link"); } });
       document.querySelector(".d-body").addEventListener("click", () => { pop.hidden = true; });
       document.getElementById("shareBtn").addEventListener("click", async () => {
-        try { if (navigator.share) await navigator.share({ title: d.title, url: location.href }); else { await navigator.clipboard.writeText(location.href); toast("Link disalin"); } } catch (_) {}
+        try { if (navigator.share) await navigator.share({ title: d.title, url: shareUrl(slug) }); else { await navigator.clipboard.writeText(shareUrl(slug)); toast("Link disalin"); } } catch (_) {}
       });
 
       const box = document.getElementById("dTab");
       if (tab === "episode") {
-        box.innerHTML = episodeGrid(eps, hist && hist.episodeSlug);
+        box.innerHTML = `<div id="dEps">${episodeGrid(eps, hist && hist.episodeSlug)}</div>`;
       } else if (tab === "komentar") {
         box.innerHTML = commentsHtml(slug);
         bindComments(slug, box);
@@ -548,12 +683,30 @@
           <div class="sec-head"><h2>Sinopsis</h2><button class="more-link" id="synBtn">Lihat Selengkapnya <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
           <p class="syn clamp" id="syn">${R.esc(synopsis)}</p>
           <div class="chips wrap">${genres.map((g) => `<span class="chip">${R.esc(GENRE_LABEL[g] || g)}</span>`).join("")}</div>
-          ${eps.length ? `<div class="sec-head"><h2>Episode Terbaru</h2><a href="#/anime/${encodeURIComponent(slug)}?t=episode">Semua ${I.chev}</a></div>${episodeGrid(eps.slice(-10), hist && hist.episodeSlug)}` : ""}`;
+          ${eps.length ? `<div class="sec-head"><h2>Episode Terbaru</h2><a href="#/anime/${encodeURIComponent(slug)}?t=episode">Semua ${I.chev}</a></div><div id="dEps" data-last="10">${episodeGrid(eps.slice(-10), hist && hist.episodeSlug)}</div>` : ""}`;
         const sb = document.getElementById("synBtn"), sy = document.getElementById("syn");
         sb.addEventListener("click", () => { const open = sy.classList.toggle("clamp") === false; sb.classList.toggle("open", open); sb.firstChild.textContent = open ? "Ringkas " : "Lihat Selengkapnya "; });
       }
+      shown.update = (next) => { // kemas kini senarai episod sahaja (skrol & tab kekal)
+        eps = next.episodes || [];
+        const p = document.getElementById("dPlay"), g = document.getElementById("dEps");
+        if (p) p.innerHTML = playLabel(eps);
+        if (g) g.innerHTML = episodeGrid(g.dataset.last ? eps.slice(-10) : eps, hist && hist.episodeSlug);
+      };
       done();
-    } catch (e) { if (my !== nav || quietRetry(e)) return; app.innerHTML = R.pageHead("Detail") + R.error(e.message); }
+    };
+    const apply = (d) => {
+      if (my !== nav || !d) return;
+      if (!shown || !document.getElementById("dPlay") || (!(shown.episodes || []).length && d.episodes.length)) return paint(d);
+      if (epSig(d) !== epSig(shown)) { shown.update(d); d.update = shown.update; shown = d; }
+    };
+    if (cached) paint(cached); else app.innerHTML = R.loading("Memuat detail…");
+    try {
+      const d = await fullDetail(slug);
+      if (my !== nav) return;
+      apply(d);
+      apply(await upgradeDetail(slug, d));
+    } catch (e) { if (my !== nav || shown || quietRetry(e)) return; app.innerHTML = R.pageHead("Detail") + R.error(e.message); }
   }
   function episodeGrid(eps, curSlug, cls = "") {
     if (!eps.length) return R.empty("Belum ada episode yang tayang.");
@@ -644,17 +797,27 @@
     try {
       const ep = await API.episode(epSlug);
       if (my !== nav) return;
-      const seriesSlug = ep.series && ep.series.slug;
+      const seriesSlug = ownerOf(epSlug) || (ep.series && ep.series.slug);
       let sd = null;
-      if (seriesSlug) { try { sd = await fullDetail(seriesSlug); } catch (_) {} }
+      if (seriesSlug) {
+        const c = detGet(seriesSlug);
+        if (c && (c.episodes || []).some((e) => sameEp(e, epSlug))) { sd = c; fullDetail(seriesSlug, { bg: true }).catch(() => {}); } // cache → terus tayang
+        else { try { sd = await fullDetail(seriesSlug); } catch (_) {} }
+      }
       if (my !== nav) return;
-      const eps = (sd && sd.episodes) || [];
-      const sorted = sortEps(eps);
+      let sorted = sortEps((sd && sd.episodes) || []);
       const idx = sorted.findIndex((e) => sameEp(e, epSlug));
       const cur = idx >= 0 ? sorted[idx] : null;
       const epNo = (cur && cur.episode) ?? (/^\d+(\.\d+)?$/.test(String(ep.episode ?? "").trim()) ? String(parseFloat(ep.episode)) : ep.episode) ?? "";
-      const next = idx >= 0 ? sorted.slice(idx + 1, idx + 6) : [];
-      const prev = idx > 0 ? sorted[idx - 1] : null;
+      let next = idx >= 0 ? sorted.slice(idx + 1, idx + 6) : [];
+      let prev = idx > 0 ? sorted[idx - 1] : null;
+      let order = "old";
+      try { if (localStorage.getItem("dr:eporder") === "new") order = "new"; } catch (_) {}
+      const epList = () => (sorted.length ? episodeGrid(order === "new" ? sorted.slice().reverse() : sorted, epSlug, "round") : R.empty("Daftar episode tidak tersedia."));
+      const navHtml = () => `
+            ${prev ? `<a class="w-step" href="#/watch/${encodeURIComponent(prev.slug)}">${I.back}<span>Ep ${R.esc(prev.episode)}</span></a>` : `<span class="w-step off">${I.back}<span>Sebelumnya</span></span>`}
+            <button type="button" class="w-step" id="fsBtn">${ICO.fs}<span>Layar Penuh</span></button>
+            ${next[0] ? `<a class="w-step go" href="#/watch/${encodeURIComponent(next[0].slug)}"><span>Next Ep</span>${I.chev}</a>` : `<span class="w-step off"><span>Next Ep</span>${I.chev}</span>`}`;
       const image = R.imgOf(sd) || R.imgOf(ep.series);
 
       // servers: primary stream + alternates (if API gives them)
@@ -712,23 +875,54 @@
           </div>
           <p class="muted w-hint">Video tidak jalan? Pilih server lain, atau <a class="lnk" id="openSrc" target="_blank" rel="noopener" href="${R.esc(servers[0] ? servers[0].url : "#")}" ${servers.length ? "" : "hidden"}>buka pemutar di tab baru</a>.</p>
 
-          <div class="w-nav3">
-            ${prev ? `<a class="w-step" href="#/watch/${encodeURIComponent(prev.slug)}">${I.back}<span>Ep ${R.esc(prev.episode)}</span></a>` : `<span class="w-step off">${I.back}<span>Sebelumnya</span></span>`}
-            <button type="button" class="w-step" id="fsBtn">${ICO.fs}<span>Layar Penuh</span></button>
-            ${next[0] ? `<a class="w-step go" href="#/watch/${encodeURIComponent(next[0].slug)}"><span>Next Ep</span>${I.chev}</a>` : `<span class="w-step off"><span>Next Ep</span>${I.chev}</span>`}
-          </div>
+          <div class="w-nav3" id="wNav">${navHtml()}</div>
           <div class="toggle-row card-row"><span><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg>Auto Next Episode</span><label class="sw"><input type="checkbox" id="autoNext" ${S.autoNext() ? "checked" : ""}><i></i></label></div>
 
           <div class="sec-head w-sec"><h2>Episode</h2>${seriesSlug ? `<a href="#/anime/${encodeURIComponent(seriesSlug)}">Detail siri ${I.chev}</a>` : ""}</div>
-          <div id="wEps">${sorted.length ? episodeGrid(sorted, epSlug, "round") : R.empty("Daftar episode tidak tersedia.")}</div>
+          <div class="ep-order" id="wOrder" role="group" aria-label="Susunan episode">${[["old", "Terlama"], ["new", "Terbaru"]].map(([k, l]) => `<button type="button" data-o="${k}" class="${k === order ? "on" : ""}" aria-pressed="${k === order}">${l}</button>`).join("")}</div>
+          <div id="wEps">${epList()}</div>
 
           <div class="w-cmt" id="wCmt"></div>
+          <div id="wSimilar" class="w-similar"></div>
         </div>`;
 
       // daftar episode mendatar: bawa episod yang sedang ditonton ke tengah
       const epsBox = document.getElementById("wEps");
-      const curEl = epsBox.querySelector(".on");
-      if (curEl) epsBox.scrollLeft = Math.max(0, curEl.offsetLeft - (epsBox.clientWidth - curEl.offsetWidth) / 2);
+      const showEps = () => { // bawa episod semasa ke tengah
+        epsBox.innerHTML = epList();
+        const row = epsBox.querySelector(".ep-nums"), cur = epsBox.querySelector(".on");
+        if (!row) return;
+        row.scrollLeft = cur ? Math.max(0, cur.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2) : 0;
+      };
+      showEps();
+      document.getElementById("wOrder").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-o]");
+        if (!b || b.dataset.o === order) return;
+        order = b.dataset.o;
+        try { localStorage.setItem("dr:eporder", order); } catch (_) {}
+        document.querySelectorAll("#wOrder button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
+        showEps();
+      });
+      // sumber kembar melengkapkan episod pudar tanpa melengahkan pemutar
+      if (seriesSlug && sd) upgradeDetail(seriesSlug, sd).then((d) => {
+        if (!d || my !== nav) return;
+        sorted = sortEps(d.episodes);
+        const i = sorted.findIndex((e) => sameEp(e, epSlug));
+        if (i >= 0) { next = sorted.slice(i + 1, i + 6); prev = i > 0 ? sorted[i - 1] : null; document.getElementById("wNav").innerHTML = navHtml(); }
+        showEps();
+      });
+      // Rekomendasi Serupa: hanya dimuat bila pengguna menghampiri bahagian bawah
+      const simBox = document.getElementById("wSimilar");
+      const loadSimilar = () => API.similar(seriesSlug || epSlug, title, sd && sd.genres).then((list) => {
+        if (my !== nav || !list.length) return;
+        simBox.innerHTML = R.sectionHead("Rekomendasi Serupa", "") + R.grid(list);
+        R.hydrate(simBox);
+      }).catch(() => {});
+      if ("IntersectionObserver" in window) {
+        const io = new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) { io.disconnect(); if (my === nav) loadSimilar(); } }, { rootMargin: "600px" });
+        io.observe(simBox);
+      } else loadSimilar();
+      setSeo({ title: `Nonton ${title} Episode ${epNo} Sub Indo — DongRun`, desc: `Streaming ${title} episode ${epNo} subtitle Indonesia di DongRun.`, image, path: seriesSlug ? "/anime/" + encodeURIComponent(seriesSlug) : "/" });
       const synBtn = document.getElementById("wSynBtn");
       if (synBtn) synBtn.addEventListener("click", () => { const open = document.getElementById("wSyn").classList.toggle("clamp") === false; synBtn.textContent = open ? "Ringkas" : "Baca semua"; });
       const cBox = document.getElementById("wCmt");
@@ -852,12 +1046,26 @@
       const failed = new Set();
       let picked = false, curUrl = "";
       let nav2 = 0; // token supaya mount lama yang telat tidak menimpa yang baru
-      if (servers.length) setSource(servers[0].url);
+      // v60: sumber kembar diminta serentak. Kalau sumber utama tiada fail langsung, tunggu sekejap (maks 2.5s)
+      // supaya ArtPlayer terus jadi Server 1, bukan iframe dahulu kemudian bertukar.
+      const moreP = API.extraServers(epSlug, title, epNo).then((l) => [...new Set(l.map((u) => Sanka.fixStream(R.fixUrl(u))).filter(Boolean))]).catch(() => []);
+      const hasDirect = () => servers.some((s) => Sanka.isDirect(s.url));
+      if (servers.length && !hasDirect()) {
+        const box = document.getElementById("srvSel");
+        playerBox.insertAdjacentHTML("afterbegin", R.loading("Mencari server terbaik…"));
+        const early = await Promise.race([moreP, sleep(2500).then(() => [])]);
+        if (my !== nav || !box.isConnected) return;
+        playerBox.querySelector(".state")?.remove();
+        const direct = early.filter((u) => Sanka.isDirect(u) && !servers.some((s) => s.url === u));
+        if (direct.length && !picked) { servers.unshift(...direct.map((u) => ({ url: u }))); box.innerHTML = srvOpts(); box.value = "0"; syncSrv(); }
+      }
+      if (servers.length && !curUrl) setSource(servers[picked ? +document.getElementById("srvSel").value : 0].url);
       // v54: belajar server mana yang jalan di peranti ini → host yang ditinggalkan <25 dtk dianggap gagal, yang dipilih manual dianggap baik
       let srcSince = Date.now();
       const trackSwitch = (toUrl) => { if (curUrl && curUrl !== toUrl && Date.now() - srcSince < 25000 && !DongRunPlayer.isDirect(curUrl)) Sanka.noteServer(curUrl, false); if (picked) Sanka.noteServer(toUrl, true); srcSince = Date.now(); };
       document.getElementById("srvSel").addEventListener("change", (e) => { picked = true; syncSrv(); const s = servers[+e.target.value]; if (s) { trackSwitch(s.url); setSource(s.url); } });
-      document.getElementById("fsBtn").addEventListener("click", async () => {
+      document.getElementById("wNav").addEventListener("click", async (ev) => {
+        if (!ev.target.closest("#fsBtn")) return;
         if (livePlayer) return livePlayer.toggleFs();
         const box = document.getElementById("player"), go = box.requestFullscreen || box.webkitRequestFullscreen;
         const exit = document.exitFullscreen || document.webkitExitFullscreen;
@@ -905,7 +1113,8 @@
         list = [...list.filter((u) => !failed.has(u)), ...list.filter((u) => failed.has(u))]; // yang sudah gagal ke belakang
         const prevMain = curUrl || (servers[0] && servers[0].url);
         if (picked && prevMain) list = [...new Set([...servers.map((x) => x.url), ...list])]; // jangan ubah urutan pilihan pengguna
-        const chosen = picked ? +document.getElementById("srvSel").value : 0;
+        const playing = picked ? (servers[+(document.getElementById("srvSel") || {}).value] || {}).url : (betterThanCurrent(list[0]) ? list[0] : curUrl);
+        const chosen = Math.max(0, list.indexOf(playing));
         servers.length = 0;
         list.forEach((u) => servers.push({ url: u }));
         const sel = document.getElementById("srvSel");
@@ -913,22 +1122,26 @@
         sel.innerHTML = srvOpts();
         sel.value = String(chosen);
         syncSrv();
-        if (!picked && servers[0].url !== prevMain) setSource(servers[0].url);
+        if (!picked && betterThanCurrent(servers[0].url)) setSource(servers[0].url);
       };
+      // jangan ganggu tontonan: tukar sendiri hanya untuk naik taraf ke fail langsung atau keluar dari server yang tak boleh dimuat
+      const betterThanCurrent = (u) => u !== curUrl && (!curUrl || (Sanka.isDirect(u) && !Sanka.isDirect(curUrl)) || (isBlocked(curUrl) && !isBlocked(u)));
       syncSrv();
       // v55: tambah server dari sumber kembar (Anichin ↔ Donghub) tanpa melengahkan pemutar
       finalize(servers.map((x) => x.url)).then(async () => {
-        const more = await API.extraServers(epSlug, title, epNo);
+        const more = await moreP;
         const sel = document.getElementById("srvSel");
         if (my !== nav || !sel) return;
-        const fresh = [...new Set(more.map((u) => Sanka.fixStream(R.fixUrl(u))).filter(Boolean))].filter((u) => !servers.some((s) => s.url === u));
+        const fresh = more.filter((u) => !servers.some((s) => s.url === u));
         if (!fresh.length) return;
         if (!picked) { // v59: fail langsung dari sumber kembar pun naik jadi Server 1 (ArtPlayer); yang sudah gagal di belakang
           const all = [...servers.map((x) => x.url), ...fresh].map((u, i) => [u, i]).sort((x, y) => Sanka.rankStream(x[0]) - Sanka.rankStream(y[0]) || x[1] - y[1]).map((x) => x[0]);
           const ordered = [...all.filter((u) => !failed.has(u)), ...all.filter((u) => failed.has(u))];
           servers.length = 0; ordered.forEach((u) => servers.push({ url: u }));
-          sel.innerHTML = srvOpts(); sel.value = "0"; syncSrv();
-          if (servers[0].url !== curUrl) setSource(servers[0].url);
+          sel.innerHTML = srvOpts();
+          if (betterThanCurrent(servers[0].url)) { sel.value = "0"; setSource(servers[0].url); }
+          else sel.value = String(Math.max(0, servers.findIndex((s) => s.url === curUrl)));
+          syncSrv();
           return;
         }
         const chosen = sel.value;
@@ -1100,7 +1313,7 @@
   const myLevel = () => Math.max(cloudLv, 1 + S.totalWatched());
   const frameOpen = (i) => Auth.isDev() || (!!FRAME_LIST[i] && myLevel() >= FRAME_LIST[i][1]);
   const avatarHtml = (p, cls = "") => { const i = frameOpen(p.frame || 0) ? p.frame || 0 : 0; return `<span class="avatar frm ${cls}">${p.avatar ? `<img src="${R.esc(p.avatar)}" alt="">` : `<i class="ini">${R.esc([...shownName(p)][0].toUpperCase())}</i>`}${frameSvg(i)}</span>`; };
-  const bannerCss = (p) => `background-image:url('${(p.banner || "img/banner-default.jpg").replace(/'/g, "%27")}')`;
+  const bannerCss = (p) => `background-image:url('${(p.banner || "/img/banner-default.jpg").replace(/'/g, "%27")}')`;
 
   const preset = (a, b) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="900" height="400" fill="url(#g)"/><circle cx="700" cy="120" r="190" fill="#f00122" opacity=".18"/><path d="M0 400L420 130 520 400zM300 400L690 190 900 400z" fill="#000" opacity=".45"/></svg>`);
   const BANNERS = ["", preset("#8a0018", "#0a0a0c"), preset("#000000", "#5c0011"), preset("#c4001b", "#2a0007"), preset("#2b2b33", "#000000")];
@@ -1189,7 +1402,7 @@
     if (sub === "download") { app.innerHTML = `${R.pageHead("Download")}${R.empty("Belum ada unduhan. Tautan unduh tersedia di tab Info pada halaman nonton, jika sumber menyediakannya.")}`; return; }
     if (sub === "data") return viewData();
     if (sub === "about") {
-      app.innerHTML = `${R.pageHead("Tentang DONGRUN")}<div class="about"><img src="img/logo.png" alt="DongRun"><p>Nonton Donghua Tanpa Batas.</p><p class="muted">Data judul, episode, dan tautan putar diambil dari API pihak ketiga. DongRun tidak meng-hosting berkas video apa pun.</p><p class="muted">Versi 1.0.0</p></div>`;
+      app.innerHTML = `${R.pageHead("Tentang DONGRUN")}<div class="about"><img src="/img/logo.png" alt="DongRun"><p>Nonton Donghua Tanpa Batas.</p><p class="muted">Data judul, episode, dan tautan putar diambil dari API pihak ketiga. DongRun tidak meng-hosting berkas video apa pun.</p><p class="muted">Versi 1.0.0</p></div>`;
       return;
     }
     const p = S.profile(), st = S.settings();
@@ -1243,7 +1456,7 @@
     const draw = () => {
       app.innerHTML = `<div class="auth-bg" id="authBg" aria-hidden="true"></div>${R.pageHead(reg ? "Daftar Akun" : "Masuk")}
         <div class="auth">
-          <img class="auth-logo" src="img/logo.png" alt="DongRun">
+          <img class="auth-logo" src="/img/logo.png" alt="DongRun">
           <div class="auth-tabs"><button type="button" data-m="login" class="${reg ? "" : "on"}">Masuk</button><button type="button" data-m="reg" class="${reg ? "on" : ""}">Daftar</button></div>
           <form id="authForm" novalidate>
             <label class="pe-name"><small>Username</small><input id="auU" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
@@ -1341,7 +1554,7 @@
     app.innerHTML = `${R.pageHead("Pengaturan")}
       <div class="menu set">${rows.map(([t, ic, act, val]) => `
         <a href="#/profile?p=settings" data-act="${act}"><svg viewBox="0 0 24 24">${ic}</svg><span>${t}</span>${act === "auto" ? `<label class="sw" onclick="event.stopPropagation()"><input type="checkbox" id="sAuto" ${S.autoNext() ? "checked" : ""}><i></i></label>` : `${val ? `<em>${R.esc(val)}</em>` : ""}${act === "ver" ? "" : I.chev}`}</a>`).join("")}</div>
-      <img src="img/logo.png" alt="DongRun" class="set-logo"><p class="set-tag">Nonton Donghua Tanpa Batas</p>`;
+      <img src="/img/logo.png" alt="DongRun" class="set-logo"><p class="set-tag">Nonton Donghua Tanpa Batas</p>`;
     const again = () => viewSettings();
     document.getElementById("sAuto").addEventListener("change", (e) => S.setAutoNext(e.target.checked));
     app.querySelectorAll(".menu a").forEach((a) => a.addEventListener("click", (e) => {
@@ -1367,10 +1580,40 @@
 
   function view404() { setTab(""); mode(""); app.innerHTML = R.pageHead("Oops") + R.empty("Halaman tidak ditemukan."); }
 
+  // ---------- SEO (tajuk & meta dinamik) ----------
+  const SITE = "https://dongrun-tv.vercel.app";
+  const SEO_HOME = { title: "DongRun — Nonton Donghua & Anime Sub Indo", desc: "DongRun: nonton donghua dan anime subtitle Indonesia. Update episode terbaru, ongoing, tamat, jadwal rilis, dan pencarian cepat.", path: "/" };
+  const shareUrl = (slug) => location.origin + "/anime/" + encodeURIComponent(slug);
+  function setSeo({ title, desc, image, path }) {
+    const img = image && /^https?:/.test(image) ? image : SITE + "/img/banner-default.jpg";
+    const url = SITE + (path || "/");
+    document.title = title;
+    const set = (sel, attr, val) => { const el = document.head.querySelector(sel); if (el) el.setAttribute(attr, val); };
+    set('meta[name="description"]', "content", desc);
+    set('link[rel="canonical"]', "href", url);
+    set('meta[property="og:title"]', "content", title);
+    set('meta[property="og:description"]', "content", desc);
+    set('meta[property="og:url"]', "content", url);
+    set('meta[property="og:image"]', "content", img);
+    set('meta[name="twitter:title"]', "content", title);
+    set('meta[name="twitter:description"]', "content", desc);
+    set('meta[name="twitter:image"]', "content", img);
+  }
+  function seriesSeo(slug, d) {
+    const name = Sanka.noDup(d.title || "").replace(/\s*(subtitle indonesia|sub indo)\s*$/i, "");
+    const syn = Sanka.cleanSynopsis(d.synopsis, d.title).replace(/\s+/g, " ").trim();
+    return { title: `${name} Sub Indo — Nonton di DongRun`, desc: (syn || `Nonton ${name} subtitle Indonesia, daftar episode lengkap di DongRun.`).slice(0, 160), image: R.imgOf(d), path: "/anime/" + encodeURIComponent(slug) };
+  }
+
   // ---------- router ----------
   const parts0 = (h) => h.split("?")[0].split("/").filter(Boolean)[0];
+  // v60: laluan sebenar /anime/:slug (untuk Google & pratonton link) dibuka terus; navigasi dalam app kekal pakai #
+  const pathSlug = () => (location.pathname.match(/^\/anime\/([^/]+)\/?$/) || [])[1] || "";
   function route() {
-    const hash = location.hash.replace(/^#/, "") || "/";
+    if (location.hash && pathSlug()) history.replaceState(history.state, "", "/" + location.hash);
+    const hash = location.hash.replace(/^#/, "") || (pathSlug() ? "/anime/" + pathSlug() : "/");
+    home.paint = null;
+    if (parts0(hash) !== "anime" && parts0(hash) !== "watch") setSeo(SEO_HOME);
     const [path, q] = hash.split("?");
     const parts = path.split("/").filter(Boolean);
     const params = new URLSearchParams(q || "");

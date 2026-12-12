@@ -243,6 +243,7 @@ export default {
     if (url.pathname === "/api/img") return proxyImg(request, url, ctx);
     if (url.pathname === "/api/health") return health(url);
     if (url.pathname === "/api/frameok") return frameOk(url);
+    if (/^\/anime\/[^/]+\/?$/.test(url.pathname)) return env.ASSETS.fetch(new Request(url.origin + "/", request)); // v60
     return env.ASSETS.fetch(request);
   },
 };
