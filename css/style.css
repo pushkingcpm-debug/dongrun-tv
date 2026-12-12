@@ -747,7 +747,7 @@ body[data-mode="home"] .app{display:flow-root}
 .pl-time{margin-left:6px;white-space:nowrap;font-size:var(--pl-fs);font-weight:600;font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #000}
 .pl-bot>.pl-seek{flex:none;width:100%}
 .pl-root:not(.pl-fs) .pl-prev,.pl-root:not(.pl-fs) .pl-next,.pl-chip.pl-q.static{display:none}
-.ep-pill.unk{visibility:hidden}
+.ep-pill.unk{visibility:visible;opacity:.75} /* v61: jangan sorok kapsul */
 
 /* v58 */
 #mini{position:fixed;right:10px;bottom:calc(var(--tab) + 12px + env(safe-area-inset-bottom,0px));z-index:60;width:190px;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#000;box-shadow:0 10px 30px #000c,0 0 0 1px #fff2}
@@ -802,3 +802,72 @@ body[data-mode="home"] .app{display:flow-root}
 .ep-order button.on{background:var(--red);color:#fff}
 .w-similar:empty{min-height:1px}
 .w-similar{margin-top:8px}
+
+/* v61 — episod yang pernah ditonton kekal merah; episod semasa (.on) lebih terang + glow */
+.ep-nums a.seen{background:#8f0017;border-color:var(--red);color:#fff}
+.ep-nums a.seen.on,.ep-nums a.on{background:var(--red);border-color:#ff5a6e;color:#fff;box-shadow:0 0 0 2px rgba(240,1,34,.35)}
+
+/* ===== v62 — Profil & Pengaturan, tema merah delima ===== */
+:root{--ruby:#e0115f;--ruby-d:#7a0a26}
+.pm{padding-bottom:20px}
+.pm-card{position:relative;display:block;height:150px;border-radius:20px;overflow:hidden;background-size:cover;background-position:center;border:1px solid rgba(240,1,34,.45);box-shadow:0 10px 30px -14px rgba(240,1,34,.7)}
+.pm-ov{position:absolute;inset:0;background:linear-gradient(90deg,rgba(10,10,12,.82),rgba(122,10,38,.35) 70%,rgba(10,10,12,.15))}
+.pm-row{position:absolute;left:14px;right:10px;bottom:14px;display:flex;align-items:center;gap:12px;z-index:2}
+.pm-row .avatar{width:68px;height:68px;flex:none;margin:0}
+.pm-id{flex:1;min-width:0}
+.pm-id h1{margin:0 0 4px;font-size:19px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pm-badges{display:flex;gap:6px;flex-wrap:wrap}
+.pm-go{color:#fff;width:28px;height:28px;display:grid;place-items:center;border-radius:50%;background:rgba(240,1,34,.55)}
+.pm-go svg{width:16px;height:16px}
+.rar{position:absolute;top:10px;right:10px;z-index:3;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:800;letter-spacing:.4px;color:#fff;border:1px solid rgba(255,255,255,.35);backdrop-filter:blur(6px)}
+.rar-rare{background:linear-gradient(135deg,#b3001a,#e0115f)}
+.rar-mythic{background:linear-gradient(135deg,#f2b630,#e0115f 55%,#7a0a26);color:#1a0006;border-color:#ffd980}
+.pm-xp{margin:14px 2px 4px}
+.pm-pills{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:4px;padding:5px 12px;border-radius:999px;font-size:12px;font-weight:700;background:var(--s2);border:1px solid var(--line);color:#fff}
+.pill-xp{background:rgba(240,1,34,.16);border-color:var(--red);color:#ff8da0}
+.pill-lv{background:linear-gradient(135deg,var(--red-2),var(--ruby));border-color:transparent}
+.pill-title{background:rgba(242,182,48,.14);border-color:#f2b630;color:#f2b630}
+.pill-lb{margin-left:auto;background:var(--s2)}
+.pill-lb svg{width:14px;height:14px}
+.xpbar{height:8px;border-radius:6px;background:#2a2a31;margin-top:12px;overflow:hidden}
+.xpbar i{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,var(--ruby-d),var(--red),#ff6a85);box-shadow:0 0 12px rgba(240,1,34,.6)}
+.xp-txt{display:block;margin-top:6px;font-size:11.5px;color:var(--dim)}
+.set-h{margin:20px 4px 8px;font-size:12px;letter-spacing:1.4px;color:var(--red);font-weight:800}
+.set-grp{background:var(--s2);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.set-row{display:flex;align-items:center;gap:10px;padding:14px 16px;font-size:14.5px;border-bottom:1px solid var(--line);color:inherit}
+.set-row:last-child{border-bottom:0}
+.set-row>span{flex:1;min-width:0;display:flex;flex-direction:column}
+.set-row small{font-size:11.5px;color:var(--dim);margin-top:2px}
+.set-row em{font-style:normal;font-size:12.5px;color:var(--dim);max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.set-row .chev{color:var(--dim);width:18px;flex:none}
+/* profil penuh */
+.pf{margin:calc(-12px - env(safe-area-inset-top,0px)) -16px 0;display:flex;flex-direction:column;align-items:center;padding-bottom:24px}
+.pf-banner{align-self:stretch;height:200px;background-size:cover;background-position:center 30%;position:relative}
+.pf-banner::after{content:"";position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,.3),rgba(122,10,38,.15) 55%,var(--bg))}
+.pf-banner .rar{top:calc(10px + env(safe-area-inset-top,0px))}
+.pf-back,.pf-bn{position:absolute;z-index:3;width:36px;height:36px;border-radius:50%;border:0;display:grid;place-items:center;background:rgba(10,10,12,.55);color:#fff;backdrop-filter:blur(6px)}
+.pf-back{left:12px;top:calc(10px + env(safe-area-inset-top,0px))}
+.pf-bn{right:12px;bottom:12px}
+.pf-back svg,.pf-bn svg{width:18px;height:18px}
+.pf-av{margin-top:-60px;position:relative;z-index:2}
+.pf-av .avatar{width:104px;height:104px;margin:0}
+.pf-cam{position:absolute;right:2px;bottom:6px;width:28px;height:28px;border-radius:50%;background:var(--red);display:grid;place-items:center;border:2px solid var(--bg)}
+.pf-cam svg{width:14px;height:14px;stroke:#fff}
+.pf-name{margin:10px 0 2px;font-size:24px;font-weight:800;text-align:center;padding:0 16px}
+.pf-id{margin:0 0 10px;font-size:13px;color:var(--dim);display:flex;align-items:center;gap:6px}
+.pf-pills{justify-content:center}
+.pf-stats{display:grid;grid-template-columns:repeat(4,1fr);align-self:stretch;margin:18px 16px 4px;padding:12px 0;border-radius:16px;background:var(--s2);border:1px solid var(--line);text-align:center}
+.pf-stats div+div{border-left:1px solid var(--line)}
+.pf-stats b{display:block;font-size:19px;color:#fff}
+.pf-stats small{font-size:10.5px;color:var(--dim)}
+.pf-tabs{align-self:stretch;margin:14px 16px 10px;display:flex;gap:8px}
+.pf-tabs button{flex:1}
+#pfBody{align-self:stretch;padding:0 16px}
+.pf-cms{display:flex;flex-direction:column;gap:10px}
+.pf-cm{display:flex;gap:12px;padding:10px;border-radius:14px;background:var(--s2);border:1px solid var(--line)}
+.pf-cm .thumb{width:56px;flex:none;aspect-ratio:2/3;border-radius:10px;overflow:hidden}
+.pf-cm-t{min-width:0;flex:1}
+.pf-cm-t b{display:block;font-size:14px}
+.pf-cm-t p{margin:4px 0;font-size:13.5px;line-height:1.4;word-break:break-word}
+.pf-cm-t small{color:var(--dim);font-size:11.5px}

@@ -566,10 +566,13 @@ const DongRunAPI = (() => {
       try { const x = await streams(rawSlug(slug)); if (x.length) return x; } catch (_) {}
       try {
         const key = titleKey(title);
-        const found = Sanka.normList(await call(to, "search", { q: title }, () => true, { timeout: 8000, tries: 1 })).find((x) => titleKey(x.title) === key);
+        const res = Sanka.normList(await call(to, "search", { q: title }, () => true, { timeout: 8000, tries: 1 }));
+        // v61: padanan tepat dahulu; kalau tiada, terima tajuk yang mengandungi/terkandung (mis. "(Wan Jie Zhizun)" / "Sub Indo") dengan musim sama
+        const sn = (t) => seasonInfo(t).n;
+        const found = res.find((x) => titleKey(x.title) === key) || res.find((x) => { const k = titleKey(x.title); return k && key && (k.includes(key) || key.includes(k)) && sn(x.title) === sn(title); });
         if (!found) return [];
         const d = Sanka.normDetail(await call(to, "detail", { slug: found.slug }, () => true, { timeout: 8000, tries: 1 }));
-        const ep = d.episodes.find((e) => parseFloat(e.episode) === parseFloat(epNo));
+        const ep = d.episodes.find((e) => parseFloat(e.episode) === parseFloat(epNo)) || d.episodes.find((e) => new RegExp("(^|[^0-9])" + parseFloat(epNo) + "([^0-9]|$)").test(String(e.slug || "")));
         return ep ? await streams(ep.slug) : [];
       } catch (_) { return []; }
     },

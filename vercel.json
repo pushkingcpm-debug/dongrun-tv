@@ -34,6 +34,9 @@
     },
     "api/stream.js": {
       "maxDuration": 60
+    },
+    "api/resolve.js": {
+      "maxDuration": 30
     }
   }
 }

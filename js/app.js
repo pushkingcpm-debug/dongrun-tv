@@ -321,6 +321,10 @@
       const val = (k) => ((ANIME_KEYS.includes(k) ? wantA : wantD) ? home.data[k] || [] : []);
       const [latest, popular, ongoing, completed, aOn, aDone, aPop] = ["latest", "popular", "ongoing", "completed", "aOn", "aDone", "aPop"].map(val);
       const pending = Object.keys(HOME_SRC).some((k) => (ANIME_KEYS.includes(k) ? wantA : wantD) && home.busy[k]);
+      // v61: senarai "popular"/"ongoing" kerap tiada nombor episod → ambil dari senarai lain (latest/aOn…) bagi slug yang sama
+      const epHint = new Map();
+      [latest, popular, ongoing, completed, aOn, aDone, aPop].forEach((l) => (l || []).forEach((x) => { if (x && x.slug && parseFloat(x.latestEpisode) > 0 && !epHint.has(x.slug)) epHint.set(x.slug, x.latestEpisode); }));
+      [popular, ongoing, aOn, aPop, latest].forEach((l) => (l || []).forEach((x) => { if (x && !(parseFloat(x.latestEpisode) > 0) && epHint.has(x.slug)) x.latestEpisode = epHint.get(x.slug); }));
       const seenD = new Set(), seenA = new Set();
       const trending = API.exclude(popular.length ? popular : latest, seenD).slice(0, 10);
       const onAir = API.exclude(ongoing, seenD);
@@ -710,7 +714,9 @@
   }
   function episodeGrid(eps, curSlug, cls = "") {
     if (!eps.length) return R.empty("Belum ada episode yang tayang.");
-    return `<div class="ep-nums ${cls}">${eps.map((e) => `<a href="#/watch/${encodeURIComponent(e.slug)}" class="${sameEp(e, curSlug) ? "on" : ""}${e.synth ? " syn" : ""}" title="${R.esc(e.synth ? "Dijana dari pola — mungkin belum tersedia di sumber" : (e.date || ""))}">${R.esc(e.episode ?? "")}</a>`).join("")}</div>`;
+    const seenSet = new Set(S.seenList());
+    const wasSeen = (e) => seenSet.has(e.slug) || (e.alts || []).some((a) => seenSet.has(a));
+    return `<div class="ep-nums ${cls}">${eps.map((e) => `<a href="#/watch/${encodeURIComponent(e.slug)}" class="${sameEp(e, curSlug) ? "on" : ""}${wasSeen(e) ? " seen" : ""}${e.synth ? " syn" : ""}" title="${R.esc(e.synth ? "Dijana dari pola — mungkin belum tersedia di sumber" : (e.date || ""))}">${R.esc(e.episode ?? "")}</a>`).join("")}</div>`;
   }
   // v55: komentar — penapis Top Comment / Terbaru; Developer = dua lencana (Lv. MAX + ✓ Developer)
   let cmtSort = "top";
@@ -841,7 +847,7 @@
       const withApi = (u) => (/dailymotion\.com/.test(u) && !/api=/.test(u) ? u + (u.includes("?") ? "&" : "?") + "api=postMessage" : u);
       const srvName = (i) => "DONGRUN Server " + (i + 1);
       const qOf = (u) => { const m = String(u).match(/(?:^|[^\d])(2160|1440|1080|720|480|360)p?(?:[^\d]|$)/); return m ? m[1] + "p" : ""; };
-      const srvOpts = () => servers.map((s, i) => `<option value="${i}">${srvName(i)}${qOf(s.url) ? " • " + qOf(s.url) : ""}${Sanka.isDirect(s.url) ? " • ArtPlayer" : ""}</option>`).join("");
+      const srvOpts = () => servers.map((s, i) => `<option value="${i}">${srvName(i)}${qOf(s.url) ? " • " + qOf(s.url) : ""}${Sanka.isDirect(s.url) ? " • ArtPlayer" : ""}${hostOf(s.url) ? " • " + hostOf(s.url).replace(/^www\./, "") : ""}</option>`).join("");
       const syncSrv = () => { const sel = document.getElementById("srvSel"), l = document.getElementById("srvLbl"); if (!sel || !l) return; const i = +sel.value || 0, q = servers[i] ? qOf(servers[i].url) : ""; l.textContent = "Server " + (i + 1) + (q ? " • " + q : ""); };
 
       if (seriesSlug && sd) S.addHistory({ slug: seriesSlug, title: sd.title, image, episode: epNo, episodeSlug: epSlug });
@@ -1024,6 +1030,7 @@
             onError: () => failover(url, id),
           }).then((pl) => { if (id !== nav2 || my !== nav) pl.destroy(); else {
               livePlayer = pl; playingHash = location.hash;
+              { const cfg = S.settings(); if (cfg.skipIntro && !(resume && resume.hash === location.hash)) { const v = pl.art.video, to = +cfg.introSec || 85, go = () => { if (v.currentTime < 1 && (v.duration || 0) > to + 120) v.currentTime = to; }; if (v.readyState) go(); else v.addEventListener("loadedmetadata", go, { once: true }); } } // v62
               if (resume && resume.hash === location.hash) { const t = resume.t, v = pl.art.video; resume = null; const go = () => { v.currentTime = t; }; if (v.readyState) go(); else v.addEventListener("loadedmetadata", go, { once: true }); }
             } })
             .catch(() => failover(url, id)); // v59: pemain gagal dimuat → server berikutnya (iframe) / kad Coba lagi
@@ -1048,17 +1055,13 @@
       let nav2 = 0; // token supaya mount lama yang telat tidak menimpa yang baru
       // v60: sumber kembar diminta serentak. Kalau sumber utama tiada fail langsung, tunggu sekejap (maks 2.5s)
       // supaya ArtPlayer terus jadi Server 1, bukan iframe dahulu kemudian bertukar.
-      const moreP = API.extraServers(epSlug, title, epNo).then((l) => [...new Set(l.map((u) => Sanka.fixStream(R.fixUrl(u))).filter(Boolean))]).catch(() => []);
-      const hasDirect = () => servers.some((s) => Sanka.isDirect(s.url));
-      if (servers.length && !hasDirect()) {
-        const box = document.getElementById("srvSel");
-        playerBox.insertAdjacentHTML("afterbegin", R.loading("Mencari server terbaik…"));
-        const early = await Promise.race([moreP, sleep(2500).then(() => [])]);
-        if (my !== nav || !box.isConnected) return;
-        playerBox.querySelector(".state")?.remove();
-        const direct = early.filter((u) => Sanka.isDirect(u) && !servers.some((s) => s.url === u));
-        if (direct.length && !picked) { servers.unshift(...direct.map((u) => ({ url: u }))); box.innerHTML = srvOpts(); box.value = "0"; syncSrv(); }
-      }
+      // v63: embed (iframe) → minta /api/resolve cari fail langsung (.m3u8/.mp4); berjaya → naik jadi Server ArtPlayer, gagal → kekal iframe
+      const RBASE = String(window.DR_PROXY || "").replace(/\/+$/, "");
+      const resolveP = Promise.all(servers.filter((x) => !DongRunPlayer.isDirect(x.url) && !isBlocked(x.url)).slice(0, 3).map((x) =>
+        fetch(RBASE + "/api/resolve?u=" + encodeURIComponent(x.url), { signal: AbortSignal.timeout(12000) })
+          .then((r) => (r.ok ? r.json() : null)).then((j) => (j && j.ok && j.url ? j.url : null)).catch(() => null))).then((l) => l.filter(Boolean));
+      const moreP = Promise.all([API.extraServers(epSlug, title, epNo).catch(() => []), resolveP]).then(([a, b]) => [...new Set([...b, ...a].map((u) => Sanka.fixStream(R.fixUrl(u))).filter(Boolean))]).catch(() => []);
+      // v61: terus buka server pertama (tiada skrin tunggu); fail langsung dari sumber kembar menyusul & naik taraf senyap di bawah
       if (servers.length && !curUrl) setSource(servers[picked ? +document.getElementById("srvSel").value : 0].url);
       // v54: belajar server mana yang jalan di peranti ini → host yang ditinggalkan <25 dtk dianggap gagal, yang dipilih manual dianggap baik
       let srcSince = Date.now();
@@ -1396,6 +1399,7 @@
     setTab("profile"); mode("");
     const sub = params.get("p");
     if (sub === "edit") return viewProfileEdit();
+    if (sub === "me") return viewProfileFull();
     if (sub === "leaderboard") return viewLeaderboard();
     if (sub === "settings") return viewSettings();
     if (sub === "login") return viewAuth(params.get("m") === "reg");
@@ -1405,38 +1409,143 @@
       app.innerHTML = `${R.pageHead("Tentang DONGRUN")}<div class="about"><img src="/img/logo.png" alt="DongRun"><p>Nonton Donghua Tanpa Batas.</p><p class="muted">Data judul, episode, dan tautan putar diambil dari API pihak ketiga. DongRun tidak meng-hosting berkas video apa pun.</p><p class="muted">Versi 1.0.0</p></div>`;
       return;
     }
-    const p = S.profile(), st = S.settings();
-    const menu = [
-      ["Edit Profil", "#/profile?p=edit", `<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>`],
-      ["Sejarah Tontonan", "#/history", `<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/>`],
-      ["Pengaturan", "#/profile?p=settings", GEAR],
-      Auth.user()
-        ? ["Keluar", "", `<path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9"/>`, "logout"]
-        : ["Masuk / Daftar", "#/profile?p=login", `<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 8l-4 4 4 4M6 12h11"/>`],
-    ];
+    return viewProfileMain(params);
+  }
+
+  // ===== v62: Profil (Bahagian 1) + Profil Penuh (Bahagian 2), tema merah delima =====
+  const bannerRarity = (p) => {
+    const b = p.banner || "", i = BANNERS.indexOf(b);
+    if (!b) return "Rare";
+    if (i === 1 || i === 2) return "Rare";
+    if (i > 2) return "Mythic";
+    return /\.gif(\?|$)|^data:image\/gif/i.test(b) ? "Mythic" : "Rare";
+  };
+  const rarityTag = (p) => { const r = bannerRarity(p); return `<span class="rar rar-${r.toLowerCase()}">${r}</span>`; };
+  const myXp = () => S.totalWatched() * 10;
+  const nextFrame = (lv) => FRAME_LIST.find((f) => f[1] > lv && f[1] !== Infinity);
+  function xpBar() {
+    if (Auth.isDev()) return { pct: 100, txt: "Level maksimum" };
+    const lv = myLevel(), nf = nextFrame(lv);
+    if (!nf) return { pct: 100, txt: "Semua bingkai terbuka" };
+    return { pct: Math.min(100, Math.round((lv / nf[1]) * 100)), txt: `Lv. ${lv.toLocaleString("id-ID")} / ${nf[1].toLocaleString("id-ID")} → bingkai "${nf[0]}"` };
+  }
+  const xpLabel = () => (Auth.isDev() ? "MAX XP" : myXp().toLocaleString("id-ID") + " XP");
+  const lvPill = () => (Auth.isDev() ? `<span class="pill pill-lv">Lv. MAX</span>` : `<span class="pill pill-lv">Lv. ${Math.min(100000, myLevel()).toLocaleString("id-ID")}</span>`);
+  const swRow = (id, label, on, sub) => `<div class="set-row"><span>${label}${sub ? `<small>${sub}</small>` : ""}</span><label class="sw"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><i></i></label></div>`;
+  const linkRow = (act, label, val) => `<a class="set-row" href="#/profile" data-act="${act}"><span>${label}</span>${val ? `<em>${R.esc(val)}</em>` : ""}${I.chev}</a>`;
+
+  function viewProfileMain(params) {
+    const p = S.profile(), st = S.settings(), bar = xpBar();
+    if (!p.joined) S.setProfile({ ...S.profile(), joined: Date.now() });
     app.innerHTML = `
-      <section class="prof">
-        <div class="prof-banner" style="${bannerCss(p)}"><button type="button" class="bn-btn" id="bnBtn">${I.camera} Tukar Banner</button></div>
-        <a class="prof-av" href="#/profile?p=edit" aria-label="Kustomisasi profil">${avatarHtml(p)}</a>
-        <h1>${R.esc(shownName(p))}</h1>
-        <div class="badges">${levelBadge()}</div>
-        <p class="prof-role">${Auth.user() ? `ID: ${userId(Auth.user().name)}` : "Mode tetamu"}</p>
-        <p class="prof-bio">${R.esc(p.bio || (Auth.user() ? "Belum ada bio. Tambah di Edit Profil." : "Masuk atau daftar untuk punya akun DONGRUN."))}</p>
-        ${Auth.user() ? "" : `<a class="btn btn-red prof-login" href="#/profile?p=login">Masuk / Daftar</a>`}
-        <div class="stats"><div><b>${S.totalWatched()}</b><small>Total Tontonan</small></div><div><b>${S.watchMinutes()}</b><small>Minit Tontonan</small></div><div><b>${S.watchlist().length}</b><small>Dalam Watchlist</small></div></div>
-      </section>
-      <a class="lb-card" href="#/profile?p=leaderboard"><span aria-hidden="true">🏆</span><b>Leaderboard</b><small>Top 10 penonton</small></a>
-      <div class="menu grid">${menu.map(([t, h, ic, act, val]) => `<a href="${h || "#/profile"}" data-act="${act || ""}"><svg viewBox="0 0 24 24">${ic}</svg><span>${t}</span></a>`).join("")}</div>`;
-    document.getElementById("bnBtn").addEventListener("click", () => bannerPicker((v) => { S.setProfile({ ...S.profile(), banner: v }); viewProfile(params); }));
-    app.querySelectorAll(".menu a").forEach((a) => a.addEventListener("click", (e) => {
-      const act = a.dataset.act;
-      if (!act) return;
+      <section class="pm">
+        <a class="pm-card" href="#/profile?p=me" style="${bannerCss(p)}" aria-label="Buka profil penuh">
+          ${rarityTag(p)}
+          <div class="pm-ov"></div>
+          <div class="pm-row">
+            ${avatarHtml(p)}
+            <div class="pm-id"><h1>${R.esc(shownName(p))}</h1><div class="pm-badges">${Auth.isDev() ? DEV_BADGE : ""}${p.private ? `<span class="pill">🔒 Private</span>` : ""}</div></div>
+            <span class="pm-go">${I.chev}</span>
+          </div>
+        </a>
+        <div class="pm-xp">
+          <div class="pm-pills"><span class="pill pill-xp">${xpLabel()}</span>${lvPill()}<a class="pill pill-lb" href="#/profile?p=leaderboard">Leaderboard XP ${I.chev}</a></div>
+          <div class="xpbar" role="progressbar" aria-valuenow="${bar.pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${bar.pct}%"></i></div>
+          <small class="xp-txt">${R.esc(bar.txt)}</small>
+        </div>
+        <h3 class="set-h">PROFIL</h3>
+        <div class="set-grp">
+          ${linkRow("name", "Nama profil", shownName(p))}
+          ${linkRow("frame", "Banner &amp; Bingkai", "")}
+          ${swRow("sPriv", "Profil private", !!p.private, "Sembunyikan profil dari orang lain")}
+        </div>
+        <h3 class="set-h">PEMUTARAN</h3>
+        <div class="set-grp">
+          ${swRow("sAuto", "Auto play episode berikutnya", S.autoNext())}
+          ${swRow("sSkip", "Skip intro", !!st.skipIntro)}
+          ${linkRow("intro", "Durasi intro default", st.introSec + " detik")}
+          ${linkRow("quality", "Kualitas default", labelOf(QUALITIES, st.quality))}
+        </div>
+        <h3 class="set-h">LAINNYA</h3>
+        <div class="set-grp">
+          ${linkRow("more", "Pengaturan lanjutan", "")}
+          ${linkRow("hist", "Sejarah Tontonan", "")}
+          ${Auth.user() ? linkRow("logout", "Keluar", "") : linkRow("login", "Masuk / Daftar", "")}
+        </div>
+      </section>`;
+    const again = () => viewProfileMain(params);
+    document.getElementById("sPriv").addEventListener("change", (e) => S.setProfile({ ...S.profile(), private: e.target.checked }));
+    document.getElementById("sAuto").addEventListener("change", (e) => S.setAutoNext(e.target.checked));
+    document.getElementById("sSkip").addEventListener("change", (e) => S.setSetting("skipIntro", e.target.checked));
+    app.querySelectorAll(".set-row[data-act]").forEach((a) => a.addEventListener("click", (e) => {
       e.preventDefault();
-      if (act === "lang") sheet("Bahasa", LANGS, st.lang, (v) => { S.setSetting("lang", v); viewProfile(params); });
-      if (act === "theme") sheet("Tema Aplikasi", THEMES, st.theme, (v) => { S.setSetting("theme", v); applyTheme(); viewProfile(params); });
-      if (act === "logout" && confirm("Keluar dari akun? (watchlist & riwayat di perangkat ini tetap tersimpan)")) { Auth.logout(); toast("Berhasil keluar"); viewProfile(new URLSearchParams()); }
+      const act = a.dataset.act;
+      if (act === "name") {
+        const cur = shownName(S.profile()), v = (prompt("Nama profil", cur) || "").trim().slice(0, 24);
+        if (!v || v === cur) return;
+        S.setProfile({ ...S.profile(), ...(Auth.user() ? { display: v } : { name: v }) });
+        toast("Nama profil dikemas kini"); again();
+      }
+      if (act === "frame") bannerFrameSheet(again);
+      if (act === "intro") sheet("Durasi intro default", [60, 75, 85, 90, 105, 120].map((n) => ({ v: String(n), l: n + " detik" })), String(S.settings().introSec), (v) => { S.setSetting("introSec", +v); again(); });
+      if (act === "quality") sheet("Kualitas default", QUALITIES, S.settings().quality, (v) => { S.setSetting("quality", v); again(); });
+      if (act === "more") location.hash = "#/profile?p=settings";
+      if (act === "hist") location.hash = "#/history";
+      if (act === "login") location.hash = "#/profile?p=login";
+      if (act === "logout" && confirm("Keluar dari akun? (watchlist & riwayat di perangkat ini tetap tersimpan)")) { Auth.logout(); toast("Berhasil keluar"); viewProfileMain(new URLSearchParams()); }
     }));
-    syncLevel().then(() => { if (Auth.user() && !Auth.isDev()) { const el = app.querySelector(".badges .lv"); if (el) el.outerHTML = levelBadge(); const av = app.querySelector(".prof-av"); if (av) av.innerHTML = avatarHtml(S.profile()); } });
+    const lv0 = cloudLv;
+    syncLevel().then(() => { if (cloudLv !== lv0 && location.hash.startsWith("#/profile") && !params.get("p")) again(); });
+    done();
+  }
+  function bannerFrameSheet(after) {
+    sheet("Banner & Bingkai", [{ v: "banner", l: "Pilih banner" }, { v: "frame", l: "Pilih bingkai avatar" }], "", (v) => {
+      if (v === "banner") bannerPicker((b) => { S.setProfile({ ...S.profile(), banner: b }); after(); });
+      else location.hash = "#/profile?p=edit";
+    });
+  }
+
+  let meTab = "komentar";
+  function viewProfileFull() {
+    const p = S.profile(), hist = S.history(), wl = S.watchlist(), cms = S.myComments();
+    const lv = Auth.isDev() ? 1e9 : myLevel();
+    const title = Auth.isDev() ? "👑 Maharaja" : rankOf({ lv });
+    const months = Math.max(1, Math.ceil((Date.now() - (p.joined || Date.now())) / (30 * 864e5)));
+    const info = (slug) => hist.find((h) => h.slug === slug) || wl.find((w) => w.slug === slug) || { slug, title: slug.replace(/-/g, " ") };
+    app.innerHTML = `
+      <section class="pf">
+        <div class="pf-banner" style="${bannerCss(p)}">
+          <button type="button" class="pf-back" aria-label="Kembali" onclick="history.length>1?history.back():(location.hash='#/profile')">${I.back}</button>
+          ${rarityTag(p)}
+          <button type="button" class="pf-bn" id="pfBn" aria-label="Tukar banner">${I.camera}</button>
+        </div>
+        <div class="pf-av"><a href="#/profile?p=edit" aria-label="Edit profil">${avatarHtml(p, "big")}</a><span class="pf-cam" aria-hidden="true">${I.camera}</span></div>
+        <h1 class="pf-name">${R.esc(shownName(p))}</h1>
+        <p class="pf-id">#${R.esc(Auth.user() ? userId(Auth.user().name).slice(3) : "TETAMU")}${Auth.isDev() ? " " + DEV_BADGE : ""}</p>
+        <div class="pm-pills pf-pills"><span class="pill pill-title">${R.esc(title)}</span>${lvPill()}${p.private ? `<span class="pill">🔒 Private</span>` : ""}</div>
+        <div class="pf-stats">
+          <div><b>${months}</b><small>Bulan</small></div>
+          <div><b>${cms.length}</b><small>Komentar</small></div>
+          <div><b>${S.totalWatched()}</b><small>Riwayat</small></div>
+          <div><b>${S.watchMinutes()}</b><small>Minit Tontonan</small></div>
+        </div>
+        <div class="cat-tabs pf-tabs">${[["komentar", "Komentar"], ["favorit", "Favorit"], ["riwayat", "Riwayat"]].map(([k, l]) => `<button type="button" data-t="${k}" class="${k === meTab ? "on" : ""}">${l}</button>`).join("")}</div>
+        <div id="pfBody"></div>
+      </section>`;
+    const body = document.getElementById("pfBody");
+    const draw = () => {
+      app.querySelectorAll(".pf-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === meTab));
+      if (meTab === "komentar") body.innerHTML = cms.length ? `<div class="pf-cms">${cms.slice(0, 50).map((c) => { const it = info(c.slug); return `
+        <a class="pf-cm" href="#/anime/${encodeURIComponent(c.slug)}"><div class="thumb">${R.pic({ image: it.image, slug: it.slug, title: it.title })}</div>
+        <div class="pf-cm-t"><b>${R.esc(it.title)}</b>${c.ep ? `<small>Episode ${R.esc(c.ep)}</small>` : ""}<p>${R.esc(c.text)}</p><small>${ago(c.t)}</small></div></a>`; }).join("")}</div>` : R.empty("Belum ada komentar. Tulis komentar di halaman nonton.");
+      else if (meTab === "favorit") { body.innerHTML = R.grid(wl); R.hydrate(body); }
+      else body.innerHTML = hist.length ? `<div class="wl-list">${hist.map((h) => `
+        <a class="wl-row sch-link" href="#/watch/${encodeURIComponent(h.episodeSlug)}"><div class="thumb">${R.pic({ image: h.image, slug: h.slug, title: h.title })}</div>
+        <div class="row-info"><b>${R.esc(h.title)}</b><small>Episode ${R.esc(h.episode)}</small></div>${I.chev}</a>`).join("")}</div>` : R.empty("Belum ada riwayat tontonan.");
+    };
+    app.querySelectorAll(".pf-tabs button").forEach((b) => b.addEventListener("click", () => { meTab = b.dataset.t; draw(); }));
+    document.getElementById("pfBn").addEventListener("click", () => bannerPicker((v) => { S.setProfile({ ...S.profile(), banner: v }); viewProfileFull(); }));
+    draw();
     done();
   }
   const GEAR = `<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.6-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/>`;

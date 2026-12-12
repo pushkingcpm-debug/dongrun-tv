@@ -140,11 +140,12 @@ const DongRunRender = (() => {
   }
   // isi status/episod yang belum diketahui: hanya kad yang kelihatan, satu demi satu (mesra had sumber), maks 40 per sesi
   const queue = [];
-  let filling = false, budget = 80, io = null;
+  let filling = false, budget = 400, io = null, pauseUntil = 0; // v61: bajet lebih besar, sekatan hanya jeda sementara
   async function worker() {
     while (queue.length && budget > 0) {
       const el = queue.shift();
       if (!el.isConnected) continue;
+      if (Date.now() < pauseUntil) { queue.unshift(el); await new Promise((r) => setTimeout(r, pauseUntil - Date.now())); continue; }
       budget--;
       try {
         const d = await DongRunAPI.detail(el.dataset.fill, { bg: true });
@@ -157,7 +158,10 @@ const DongRunRender = (() => {
           if (k && st) { st.className = "st st-" + k; st.textContent = k.toUpperCase(); }
           if (n && ep) { ep.textContent = "Ep " + n; ep.classList.remove("unk"); }
         });
-      } catch (e) { if (e && e.blocked) budget = 0; }
+      } catch (e) {
+        if (e && e.blocked) pauseUntil = Date.now() + 8000; // v61: jeda 8s, bukan henti terus
+        if (!el.dataset.retry && el.isConnected) { el.dataset.retry = "1"; queue.push(el); } // cuba sekali lagi
+      }
       await new Promise((r) => setTimeout(r, 700));
     }
   }

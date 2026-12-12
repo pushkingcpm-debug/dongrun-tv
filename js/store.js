@@ -41,6 +41,15 @@ const DongRunStore = (() => {
       list.unshift({ ...entry, t: Date.now() });
       write("history", list.slice(0, 60));
     },
+    isSeen: (epSlug) => read("seen", read("history", []).map((h) => h.episodeSlug)).includes(epSlug), // v61
+    seenList: () => read("seen", read("history", []).map((h) => h.episodeSlug)),
+    // v62: semua komentar sendiri merentas siri
+    myComments() {
+      const out = [];
+      try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith("dongrun:comments:")) { const slug = k.slice(17); (JSON.parse(localStorage.getItem(k)) || []).forEach((c) => out.push({ ...c, slug })); } } } catch (_) {}
+      Object.keys(mem).filter((k) => k.startsWith("comments:") && !out.length).forEach((k) => (mem[k] || []).forEach((c) => out.push({ ...c, slug: k.slice(9) })));
+      return out.sort((a, b) => (b.t || 0) - (a.t || 0));
+    },
     clearHistory: () => write("history", []),
     // reminders (bell on schedule)
     reminders: () => read("reminders", []),
@@ -58,7 +67,7 @@ const DongRunStore = (() => {
     // profile & settings
     profile: prof,
     setProfile: (p) => write("profile", p),
-    settings: () => ({ notif: true, quality: "auto", lang: "id", theme: "dark", rating: 0, ...read("settings", {}) }),
+    settings: () => ({ notif: true, quality: "auto", lang: "id", theme: "dark", rating: 0, skipIntro: false, introSec: 85, ...read("settings", {}) }),
     setSetting(k, v) { write("settings", { ...read("settings", {}), [k]: v }); },
     autoNext: () => read("autonext", true),
     setAutoNext: (v) => write("autonext", !!v),
