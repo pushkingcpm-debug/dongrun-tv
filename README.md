@@ -225,3 +225,4 @@ Upload repo ke GitHub (zip harus diekstrak dulu; folder `.github` ikut), lalu: t
 - **Genre Anime** (`#/genre-anime`, `#/genre-anime/:slug`): chip genre dari `/genre` (cadangan: 35 genre bawaan kalau gagal), katalog per genre dengan auto-load. Path dicoba: `/genre/:slug?page=N`, `/genre/:slug/N`.
 - **Jadwal Anime** (`#/schedule?s=anime`): halaman Jadwal kini punya pilihan Donghua | Anime; anime memakai `/schedule` root Anime.
 - Kalau ada endpoint yang ternyata beda bentuk, ubah `PATHS.anime` (`genres`, `genre`, `ongoing`, `completed`, `schedule`) di `js/api.js`.
+git add -A && git commit -m "google verify" && git push
