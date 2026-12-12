@@ -233,8 +233,12 @@ const DongRunRender = (() => {
   function empty(msg = "Tidak ada data.") {
     return `<div class="state"><h3>Kosong</h3><p>${esc(msg)}</p></div>`;
   }
+  // v59: mesej teknis (HTTP / JSON / timeout) tidak ditunjuk ke pengguna; butang "Coba lagi" memuat semula halaman semasa tanpa reload penuh
+  const TECH = /\bAPI\b|HTTP|JSON|fetch|Failed|Timeout|aborted|NetworkError|Bukan JSON|\b[45]\d\d\b|terjangkau|diblokir|undefined|Unexpected|kosong/i;
   function error(msg = "Terjadi kesalahan saat memuat data.") {
-    return `<div class="state"><h3>Gagal memuat</h3><p>${esc(msg)}</p><button class="btn btn-ghost" onclick="location.reload()">Coba lagi</button></div>`;
+    const m = String(msg || ""), tech = !m || TECH.test(m);
+    if (tech && m) console.warn("[DongRun]", m);
+    return `<div class="state"><h3>Belum bisa dimuat</h3><p>${esc(tech ? "Server sumber sedang sibuk atau koneksi lambat. Tekan Coba lagi — biasanya langsung jalan." : m)}</p><button class="btn btn-ghost" onclick="window.dispatchEvent(new Event('dr:retry'))">Coba lagi</button></div>`;
   }
   function pager(page, hasMore, prev, next) {
     return `

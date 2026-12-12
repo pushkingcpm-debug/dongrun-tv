@@ -27,7 +27,7 @@ function who(req) {
 const level = async (low) => 1 + (await db("SCARD", "seen:" + low));
 
 // v58: XP ikut tempoh (zon waktu UTC+8). 1 episod baharu = 10 XP.
-const FRAME_REQ = [1, 10, 50, 100, 500, Infinity, 200, 1000, 2500, 5000, Infinity];
+const FRAME_REQ = [1, 10, 50, 100, 500, Infinity, 200, 1000, 2500, 5000, Infinity, 300, 750, 1500, 3500];
 function xpKey(period) {
   const d = new Date(Date.now() + 8 * 36e5);
   if (period === "w") d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); // Isnin
@@ -112,7 +112,7 @@ module.exports = async (req, res) => {
         }
       }
       const lv = await level(low);
-      const fr = Number.isInteger(b.frame) && lv >= FRAME_REQ[b.frame] ? b.frame : 0;
+      const fr = Number.isInteger(b.frame) && b.frame >= 0 && b.frame < FRAME_REQ.length && (me.r === "dev" || lv >= FRAME_REQ[b.frame]) ? b.frame : 0;
       await db("HSET", "frame", low, fr);
       if (me.r !== "dev") await db("ZADD", "lb", lv, low);
       return out({ ok: true, level: lv });

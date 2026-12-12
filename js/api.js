@@ -567,12 +567,19 @@ const DongRunAPI = (() => {
           if (urls && urls.length) return { title: it.title, episode: e.episode, slug, series: { slug: it.slug, title: it.title }, stream: { url: urls[0] }, servers: urls.slice(1).map((url) => ({ url })), downloads: [] };
         }
       }
-      let w;
+      let w, lastE;
       const hasVideo = (j) => Sanka.normWatch(j).streams.length > 0;
-      try {
-        w = Sanka.normWatch(await call(src, "episode", { slug: s }, hasVideo));
-        if (!w.streams.length) { await sleep(1200); w = Sanka.normWatch(await call(src, "episode", { slug: s }, hasVideo)); }
-      } catch (e) { const err = new Error(e && e.terminal ? "Episode ini belum tersedia di sumber (404)." : "Server video sedang sibuk. Coba lagi sebentar lagi."); err.blocked = e && e.blocked; throw err; }
+      // v59: sehingga 3 percubaan (jeda 1.2s / 2.5s); 404 sebenar & sekatan (403/429/503) tidak diulang
+      for (let a = 0; a < 3 && !(w && w.streams.length); a++) {
+        if (a) await sleep(a === 1 ? 1200 : 2500);
+        try { w = Sanka.normWatch(await call(src, "episode", { slug: s }, hasVideo)); lastE = null; }
+        catch (e) { lastE = e; if (e && (e.terminal || e.blocked)) break; }
+      }
+      // v59: masih tiada video → cuba sumber kembar (Anichin ↔ Donghub) sebelum mengalah
+      if (!w || !w.streams.length) {
+        try { const more = await this.extraServers(slug, (w && w.title) || "", (w && w.episode) || ""); if (more.length) w = { ...(w || { title: "", episode: "", slug: s, series: null, downloads: [] }), streams: more }; } catch (_) {}
+      }
+      if (!w) { const err = new Error(lastE && lastE.terminal ? "Episode ini belum tersedia di sumber." : "Server video sedang sibuk. Coba lagi sebentar lagi."); err.blocked = lastE && lastE.blocked; err.terminal = lastE && lastE.terminal; throw err; }
       let series = w.series && w.series.slug ? { slug: pre + w.series.slug, title: w.series.title } : null;
       if (!series) {
         const m = !anime && slugPrefixMatch(s, L);

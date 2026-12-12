@@ -342,7 +342,10 @@
     r.t = Date.now(); st[h] = r;
     try { localStorage.setItem(STAT_KEY, JSON.stringify(st)); } catch (_) {}
   }
-  const baseRank = (u) => (DIRECT.test(u) ? (/odcdn/i.test(hostOf(u)) ? 0 : 10) : isBadEmbed(u) ? 90 : goodHost(u) ? 20 : 30);
+  // v59: fail langsung (.mp4/.m3u8/Odcdn) SENTIASA di depan semua embed (jarak tier ≥ 200 > penalti belajar maks +60) → jadi Server 1 (ArtPlayer).
+  // Embed yang terkenal "pause bila disentuh" (youtube.googleapis.com / youtube embed) di belakang embed biasa.
+  const TOUCHY_EMBED = /(^|\.)youtube(-nocookie)?\.com$|youtube\.googleapis\.com/i;
+  const baseRank = (u) => (DIRECT.test(u) ? (/odcdn/i.test(hostOf(u)) ? 0 : 10) : isBadEmbed(u) ? 290 : TOUCHY_EMBED.test(hostOf(u)) ? 260 : goodHost(u) ? 220 : 230);
   function rankStream(u) {
     let r = baseRank(u);
     const rec = readStats()[hostOf(u)];

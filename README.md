@@ -1,3 +1,9 @@
+## v59
+- **4 bingkai baharu** (semua terbuka untuk Developer): Gerhana Bulan Darah (Lv. 300), Sayap Malaikat Jatuh (Lv. 750), Pedang Dewa Langit (Lv. 1500), Raja Iblis Abadi (Lv. 3500). `FRAME_LIST` + `GLOW` di `js/app.js`, `FRAME_REQ` di `api/auth.js` (wajib deploy semula supaya server terima bingkai 11–14; Developer kini boleh simpan bingkai Infinity).
+- **Ralat lebih stabil**: `API.episode` cuba 3 kali (jeda 1.2s/2.5s) lalu cuba sumber kembar sebelum mengalah; retry senyap bertingkat 2s/4s/7s (maks 3, sekatan 403/429/503 hanya 1 kali selepas 6s) di Detail, Tonton, Home & senarai; tiada sumber → 1 ambil semula; mesej teknis (HTTP/JSON/timeout) disembunyikan, butang "Coba lagi" memuat semula halaman semasa. Semua server gagal → kad "Coba lagi" di pemain (bukan toast).
+- **Susunan episod**: `sortEps` di `fullDetail` → Detail Siri & Tonton sentiasa 1, 2, 3 … hujung ("Episode N", "12.5" dibaca; Movie/OVA di belakang). "Episode Terbaru" kini 10 episod terakhir.
+- **Server 1 = fail langsung**: `.mp4/.m3u8/Odcdn` sentiasa di depan semua embed (walau peranti pernah gagal padanya); `youtube.googleapis.com` / youtube embed paling belakang antara embed biasa. Fail langsung dari sumber kembar yang tiba lewat pun dinaikkan jadi Server 1 kalau pengguna belum pilih server sendiri.
+
 ## v56
 - `api/sanka/[...path].js` → `api/sanka.js`; `vercel.json` menghantar laluan melalui `?__p=`.
 - Had masa proxy 20s, klien 22s, maks 3 permintaan serentak.

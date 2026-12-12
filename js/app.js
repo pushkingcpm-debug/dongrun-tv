@@ -106,7 +106,10 @@
     return out;
   }
   const sameEp = (e, slug) => !!e && (e.slug === slug || (e.alts || []).includes(slug));
-  const fullDetail = async (slug) => { const d = await API.detail(slug); return d && Array.isArray(d.episodes) ? { ...d, episodes: dedupeEpisodes(d.episodes) } : d; };
+  // v59: susun nombor episod benar 1, 2, 3 … (ascending). "Episode 28" / "28" / "12.5" dibaca; yang tiada nombor (Movie, OVA…) di belakang ikut urutan asal.
+  const epVal = (e) => { const m = String(e && e.episode != null ? e.episode : "").trim().match(/^(?:episode|eps?)?[\s._-]*(\d+(?:\.\d+)?)(?!\d)/i); return m ? parseFloat(m[1]) : NaN; };
+  const sortEps = (list) => (list || []).map((e, i) => [e, i, epVal(e)]).sort((a, b) => { const x = a[2], y = b[2], nx = Number.isNaN(x), ny = Number.isNaN(y); if (nx && ny) return a[1] - b[1]; if (nx) return 1; if (ny) return -1; return x - y || a[1] - b[1]; }).map((t) => t[0]);
+  const fullDetail = async (slug) => { const d = await API.detail(slug); return d && Array.isArray(d.episodes) ? { ...d, episodes: sortEps(dedupeEpisodes(d.episodes)) } : d; };
 
   // cek apakah sebuah server benar-benar bisa diputar.
   //  - Dailymotion: tanya API publiknya (video masih ada, tidak private, boleh di-embed).
@@ -157,15 +160,22 @@
     }).catch(() => {});
   }
   const safe = (p) => p.catch(() => []);
-  const retried = new Map();
-  function quietRetry(e) {
-    if ((e && e.blocked) || Date.now() - (retried.get(location.hash) || 0) < 60000) return false;
-    retried.set(location.hash, Date.now());
+  // v59: retry senyap bertingkat (jeda 2s / 4s / 7s, maks 3 kali per halaman dalam 90s). Sekatan (403/429/503) hanya 1 kali selepas 6s.
+  // 404 sebenar tidak diulang. Selepas habis → R.error() dengan butang "Coba lagi" (mesej teknis disembunyikan).
+  const retryLog = new Map();
+  function quietRetry(e, opt = {}) {
+    if (e && e.terminal) return false;
+    const h = location.hash, now = Date.now(), r = retryLog.get(h);
+    const rec = r && now - r.t < 90000 ? r : { n: 0, t: now };
+    const max = opt.max || (e && e.blocked ? 1 : 3);
+    if (rec.n >= max) return false;
+    rec.n++; retryLog.set(h, rec);
     const my = nav;
-    app.innerHTML = R.loading("Masih menyambung…");
-    setTimeout(() => { if (my === nav) route(); }, 3000);
+    app.innerHTML = R.loading("Masih menyambung… (" + rec.n + "/" + max + ")");
+    setTimeout(() => { if (my === nav) route(); }, opt.wait || (e && e.blocked ? 6000 : [2000, 4000, 7000][rec.n - 1]));
     return true;
   }
+  window.addEventListener("dr:retry", () => { retryLog.delete(location.hash); route(); });
   const shuffle = (a) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
   // ---------- HOME ----------
@@ -228,7 +238,7 @@
       done();
       API.prefetchMeta(6).catch(() => {});
       sweep(trending);
-    } catch (e) { if (my !== nav) return; app.innerHTML = catTabs() + R.error(e.message); bindCatTabs(viewHome); }
+    } catch (e) { if (my !== nav || quietRetry(e)) return; app.innerHTML = catTabs() + R.error(e.message); bindCatTabs(viewHome); }
   }
 
   function heroHtml(items) {
@@ -387,7 +397,7 @@
       app.innerHTML = head + R.grid(data) + R.pager(page, data && data.length > 0, `onclick="location.hash='#/browse/${cat}/${page - 1}'"`, `onclick="location.hash='#/browse/${cat}/${page + 1}'"`);
       done();
       sweep(data, 8);
-    } catch (e) { if (my !== nav) return; app.innerHTML = head + R.error(e.message); }
+    } catch (e) { if (my !== nav || quietRetry(e)) return; app.innerHTML = head + R.error(e.message); }
   }
   // Genre Anime — chip genre (live /genre, cadangan senarai bawaan) + katalog genre dengan auto-load
   async function viewAnimeGenre(slug) {
@@ -434,7 +444,7 @@
       const base = `#/az/${encodeURIComponent(letter)}`;
       app.innerHTML = head + R.grid(data) + R.pager(page, data && data.length > 0, `onclick="location.hash='${base}/${page - 1}'"`, `onclick="location.hash='${base}/${page + 1}'"`);
       done();
-    } catch (e) { if (my !== nav) return; app.innerHTML = head + R.error(e.message); }
+    } catch (e) { if (my !== nav || quietRetry(e)) return; app.innerHTML = head + R.error(e.message); }
   }
   async function viewSearch(q) {
     const my = nav;
@@ -470,9 +480,9 @@
       const d = await fullDetail(slug);
       if (my !== nav) return;
       const eps = d.episodes || [];
-      const item = { slug, title: d.title, image: R.imgOf(d), type: d.type, status: d.status, latestEpisode: eps[0] && eps[0].episode };
+      const item = { slug, title: d.title, image: R.imgOf(d), type: d.type, status: d.status, latestEpisode: ([...eps].reverse().find((e) => !Number.isNaN(epVal(e))) || eps[eps.length - 1] || {}).episode };
       const hist = S.history().find((h) => h.slug === slug);
-      const first = eps.slice().sort((a, b) => num(a.episode) - num(b.episode))[0] || null;
+      const first = eps[0] || null;
       const playEp = hist ? eps.find((e) => sameEp(e, hist.episodeSlug)) || first : first;
       const saved = S.inWatchlist(slug);
       const synopsis = Sanka.cleanSynopsis(d.synopsis, d.title) || "Sinopsis belum tersedia.";
@@ -538,7 +548,7 @@
           <div class="sec-head"><h2>Sinopsis</h2><button class="more-link" id="synBtn">Lihat Selengkapnya <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
           <p class="syn clamp" id="syn">${R.esc(synopsis)}</p>
           <div class="chips wrap">${genres.map((g) => `<span class="chip">${R.esc(GENRE_LABEL[g] || g)}</span>`).join("")}</div>
-          ${eps.length ? `<div class="sec-head"><h2>Episode Terbaru</h2><a href="#/anime/${encodeURIComponent(slug)}?t=episode">Semua ${I.chev}</a></div>${episodeGrid(eps.slice(0, 10), hist && hist.episodeSlug)}` : ""}`;
+          ${eps.length ? `<div class="sec-head"><h2>Episode Terbaru</h2><a href="#/anime/${encodeURIComponent(slug)}?t=episode">Semua ${I.chev}</a></div>${episodeGrid(eps.slice(-10), hist && hist.episodeSlug)}` : ""}`;
         const sb = document.getElementById("synBtn"), sy = document.getElementById("syn");
         sb.addEventListener("click", () => { const open = sy.classList.toggle("clamp") === false; sb.classList.toggle("open", open); sb.firstChild.textContent = open ? "Ringkas " : "Lihat Selengkapnya "; });
       }
@@ -639,7 +649,7 @@
       if (seriesSlug) { try { sd = await fullDetail(seriesSlug); } catch (_) {} }
       if (my !== nav) return;
       const eps = (sd && sd.episodes) || [];
-      const sorted = eps.slice().sort((a, b) => num(a.episode) - num(b.episode));
+      const sorted = sortEps(eps);
       const idx = sorted.findIndex((e) => sameEp(e, epSlug));
       const cur = idx >= 0 ? sorted[idx] : null;
       const epNo = (cur && cur.episode) ?? (/^\d+(\.\d+)?$/.test(String(ep.episode ?? "").trim()) ? String(parseFloat(ep.episode)) : ep.episode) ?? "";
@@ -663,6 +673,7 @@
       const hostOf = (u) => { try { return new URL(u, location.href).hostname; } catch (_) { return ""; } };
       const isBlocked = (u) => !DongRunPlayer.isDirect(u) && BLOCKED_EMBED.test(hostOf(u));
       const onlyBlocked = () => servers.length > 0 && servers.every((s) => isBlocked(s.url));
+      if (!servers.length && quietRetry({}, { max: 1, wait: 2500 })) return; // v59: tiada sumber sama sekali → cuba ambil semula sekali sebelum menunjuk ralat
       servers.sort((x, y) => Sanka.rankStream(x.url) - Sanka.rankStream(y.url)); // fail langsung → embed yang dikenal → lain-lain → yang menolak iframe (desustream dll.) paling belakang; stabil
       const withApi = (u) => (/dailymotion\.com/.test(u) && !/api=/.test(u) ? u + (u.includes("?") ? "&" : "?") + "api=postMessage" : u);
       const srvName = (i) => "DONGRUN Server " + (i + 1);
@@ -782,6 +793,23 @@
       const playerBox = document.getElementById("player");
       const goEp = (e) => { location.hash = `#/watch/${encodeURIComponent(e.slug)}`; };
       const goNext = () => { if (next[0]) { toast("Lanjut ke Episode " + next[0].episode); goEp(next[0]); } };
+      // v59: semua server gagal → kad "Coba lagi" (kosongkan senarai gagal & mula dari Server 1), bukan sekadar toast
+      const allFailed = () => {
+        killPlayer(); playerBox.querySelector(".p-blocked")?.remove(); playerBox.classList.remove("is-art");
+        const bx = document.createElement("div"); bx.className = "p-blocked";
+        bx.innerHTML = `<b>Video belum bisa diputar</b><span>Server sedang sibuk. Coba lagi — biasanya berhasil setelah beberapa detik.</span><button type="button" class="btn btn-red p-open">Coba lagi</button>${servers[0] ? `<a class="p-try" target="_blank" rel="noopener" href="${R.esc(servers[0].url)}">Buka di Tab Baru</a>` : ""}`;
+        bx.querySelector(".p-open").onclick = () => { failed.clear(); bx.remove(); const sel = document.getElementById("srvSel"); if (sel) sel.value = "0"; syncSrv(); if (servers[0]) setSource(servers[0].url); };
+        playerBox.appendChild(bx);
+      };
+      const failover = (url, id) => {
+        if (mini) return closeMini();
+        if (id !== nav2) return;
+        failed.add(url); // v57: pindah senyap, cuba setiap server sekali
+        const ni = servers.findIndex((s) => !failed.has(s.url));
+        if (ni < 0) return allFailed();
+        const sel = document.getElementById("srvSel"); if (sel) sel.value = String(ni);
+        syncSrv(); trackSwitch(servers[ni].url); setSource(servers[ni].url);
+      };
       // sumber langsung (.m3u8/.mp4) → pemain custom; selain itu (embed) → iframe
       const setSource = (url) => {
         curUrl = url;
@@ -799,21 +827,12 @@
             onPrev: () => prev && goEp(prev), onNext: () => next[0] && goEp(next[0]),
             onEnded: () => { if (mini) return; if (S.autoNext() && next[0]) goNext(); },
             onBack: () => (history.length > 1 ? history.back() : (location.hash = "#/")),
-            onError: () => {
-              if (mini) return closeMini();
-              if (id !== nav2) return;
-              // v40: fail langsung gagal → pindah otomatis ke server berikutnya (sekali per server)
-              failed.add(url);
-              const ni = servers.findIndex((s) => !failed.has(s.url)); // v57: pindah senyap, cuba setiap server sekali
-              if (ni < 0) return toast("Video gagal dimuat — coba server lain");
-              const sel = document.getElementById("srvSel"); if (sel) sel.value = String(ni);
-              syncSrv(); trackSwitch(servers[ni].url); setSource(servers[ni].url);
-            },
+            onError: () => failover(url, id),
           }).then((pl) => { if (id !== nav2 || my !== nav) pl.destroy(); else {
               livePlayer = pl; playingHash = location.hash;
               if (resume && resume.hash === location.hash) { const t = resume.t, v = pl.art.video; resume = null; const go = () => { v.currentTime = t; }; if (v.readyState) go(); else v.addEventListener("loadedmetadata", go, { once: true }); }
             } })
-            .catch(() => { if (id === nav2) { playerBox.classList.remove("is-art"); toast("Pemain gagal dimuat"); } });
+            .catch(() => failover(url, id)); // v59: pemain gagal dimuat → server berikutnya (iframe) / kad Coba lagi
           return;
         }
         if (onlyBlocked() && isBlocked(url) && !setSource.force) {
@@ -904,6 +923,14 @@
         if (my !== nav || !sel) return;
         const fresh = [...new Set(more.map((u) => Sanka.fixStream(R.fixUrl(u))).filter(Boolean))].filter((u) => !servers.some((s) => s.url === u));
         if (!fresh.length) return;
+        if (!picked) { // v59: fail langsung dari sumber kembar pun naik jadi Server 1 (ArtPlayer); yang sudah gagal di belakang
+          const all = [...servers.map((x) => x.url), ...fresh].map((u, i) => [u, i]).sort((x, y) => Sanka.rankStream(x[0]) - Sanka.rankStream(y[0]) || x[1] - y[1]).map((x) => x[0]);
+          const ordered = [...all.filter((u) => !failed.has(u)), ...all.filter((u) => failed.has(u))];
+          servers.length = 0; ordered.forEach((u) => servers.push({ url: u }));
+          sel.innerHTML = srvOpts(); sel.value = "0"; syncSrv();
+          if (servers[0].url !== curUrl) setSource(servers[0].url);
+          return;
+        }
         const chosen = sel.value;
         fresh.forEach((u) => servers.push({ url: u }));
         sel.innerHTML = srvOpts(); sel.value = chosen; syncSrv();
@@ -1053,8 +1080,22 @@
     ["Cincin Petir Kosmik", 5000, () => `<g class="fx-spin">${around(6, P("M82 2L72 22H80L74 38 92 16H83L90 2Z", "#ffe95c", 'stroke="#a15bff" stroke-width="1.5"'))}</g><g class="fx-rev">${ORB(63, "#a15bff", 'stroke-width="3" stroke-dasharray="22 8 4 8"')}</g>${ORB(55, "#5ee7ff", 'stroke-width="3"')}`],
     ["Mahkota Agung Developer", Infinity, () => `<g class="fx-spin">${around(16, P("M80 2L83 20 80 28 77 20Z", "#ffe27a"))}</g><g class="fx-rev">${around(8, P("M80 14L86 22 80 30 74 22Z", "#e3102e", 'stroke="#ffd45a"'))}</g>${mirror(P("M30 108C4 98-4 62 8 34 10 52 18 58 25 60 14 40 18 24 28 14 27 36 34 44 43 46 26 64 22 88 30 108Z", "#ffd45a", 'stroke="#b30d24" stroke-width="2"'), "fx-flap")}${ORB(56, "#ffd45a", 'stroke-width="6"')}<g class="fx-float">${P("M44 30L38-2 60 14 66-8 80 8 94-8 100 14 122-2 116 30Q80 16 44 30Z", "#ffd45a", 'stroke="#8a5a00" stroke-width="2"')}${P("M80 4L88 14 80 23 72 14Z", "#e3102e", 'stroke="#fff"')}<circle cx="60" cy="19" r="3.5" fill="#4fd8ff"/><circle cx="100" cy="19" r="3.5" fill="#4fd8ff"/></g>`],
   );
+  // v59: 4 bingkai baharu (Lv. 300 / 750 / 1500 / 3500)
+  const sparkle = (x, y, d, f = "#fff", z = 9) => `<path class="star" style="animation-delay:${d}s" d="M${x} ${y - z}Q${x} ${y} ${x + z} ${y}Q${x} ${y} ${x} ${y + z}Q${x} ${y} ${x - z} ${y}Q${x} ${y} ${x} ${y - z}Z" fill="${f}"/>`;
+  const WING_FEATHERS = [["M36 56C24 40 14 24 12 4 24 14 36 30 44 48Z", "#1a0b2e"], ["M34 70C18 58 6 42 2 22 16 30 30 44 40 60Z", "#2d1457"], ["M33 84C16 76 4 62 0 46 14 50 28 60 38 74Z", "#1a0b2e"], ["M33 98C18 94 8 84 5 70 16 72 26 78 35 88Z", "#2d1457"], ["M34 110C24 110 16 104 12 96 22 96 30 100 36 104Z", "#1a0b2e"]];
+  const wingL = `<g transform="translate(-10 0)">${P("M40 52L31 58 30 108 42 98Z", "#120720")}${WING_FEATHERS.map(([d, c]) => P(d, c, 'stroke="#d5dcee" stroke-width="1.2"')).join("")}</g>`;
+  const flapStyle = 'style="transform-box:view-box;transform-origin:32px 100px;animation:fxFlap 3.8s ease-in-out infinite alternate"';
+  const SWORD = P("M80-8L77 6V12H80Z", "#fffbe8") + P("M80-8L83 6V12H80Z", "#ffd45a") + P("M72 12H88V15H72Z", "#ffcc33", 'stroke="#a8710a" stroke-width=".8"') + P("M78.5 15H81.5V19.5H78.5Z", "#8a5a00") + '<circle cx="80" cy="21.5" r="2.4" fill="#ffe27a"/>';
+  const BOLT = P("M83 0L74 12H80L72 24 88 9H81L87 0Z", "#08020f", 'stroke="#b266ff" stroke-width="1.4"');
+  const HORN = P("M56 34L36 30 20 14 14-6 32 6 46 14 60 22Z", "#6a1fb5", 'stroke="#e3a5ff" stroke-width="1.3"') + P("M54 31L40 21 28 4 33 7 46 15 56 24Z", "#d0123c") + P("M34 62L14 58 6 44 24 52Z", "#8a1c6b", 'stroke="#ff9bd5" stroke-width="1.2"');
+  FRAME_LIST.push(
+    ["Gerhana Bulan Darah", 300, () => `<g class="fx-rev"><g class="fx-breathe">${around(10, P("M80 1Q74 11 80 20Q86 11 80 1Z", "#ff5a1f") + P("M80 6Q77 12 80 17Q83 12 80 6Z", "#ffd36a"))}</g></g><g class="fx-spin">${P("M14.3 86A66 66 0 1 1 145.7 86A66 66 0 0 0 14.3 86Z", "#d3103f", 'stroke="#ff8fa8" stroke-width="1.5"')}</g>${ORB(53, "#7a0a26", 'stroke-width="3"')}${sparkle(30, 24, 0.3, "#ff9d1f", 6)}${sparkle(132, 22, 1.1, "#ff5a1f", 6)}${sparkle(142, 120, 1.7, "#ffd36a", 5)}`],
+    ["Sayap Malaikat Jatuh", 750, () => `<g class="fx-shine"><g ${flapStyle}>${wingL}</g><g transform="matrix(-1 0 0 1 160 0)"><g ${flapStyle}>${wingL}</g></g></g>${ORB(55, "#d7dcec", 'stroke-width="2" stroke-dasharray="1 8" stroke-linecap="round"')}${ORB(53, "#3b1c70", 'stroke-width="3"')}<g class="fx-float"><ellipse cx="80" cy="9" rx="24" ry="6.5" fill="none" stroke="#0d0418" stroke-width="6"/><ellipse cx="80" cy="9" rx="24" ry="6.5" fill="none" stroke="#a66bff" stroke-width="1.6"/></g>`],
+    ["Pedang Dewa Langit", 1500, () => `<g class="fx-rev">${ORB(57, "#ffe9a8", 'stroke-width="1.4" stroke-dasharray="4 10"')}</g><g class="fx-spin">${around(6, SWORD)}</g>${ORB(53, "#fff3c4", 'stroke-width="2.5"')}`],
+    ["Raja Iblis Abadi", 3500, () => `<g class="fx-pulse">${[0, 100, 150, 210, 260].map((r) => `<g transform="rotate(${r} 80 80)">${BOLT}</g>`).join("")}</g><g class="fx-rev">${ORB(60, "#e3102e", 'stroke-width="1.5" stroke-dasharray="3 7"')}</g>${ORB(55, "#8a1fc2", 'stroke-width="5" stroke-dasharray="14 4"')}${mirror(HORN, "fx-breathe")}${sparkle(22, 74, 0.2, "#ffb3e6", 7)}${sparkle(140, 92, 0.9, "#d6a8ff", 7)}${sparkle(80, 150, 1.4, "#ff8fa8", 7)}${sparkle(98, 8, 1.7, "#fff", 6)}`],
+  );
   const STAR = [[18, 34, 0], [142, 46, .5], [132, 132, 1], [28, 128, 1.5]].map(([x, y, d]) => `<path class="star" style="animation-delay:${d}s" d="M${x} ${y - 9}Q${x} ${y} ${x + 9} ${y}Q${x} ${y} ${x} ${y + 9}Q${x} ${y} ${x - 9} ${y}Q${x} ${y} ${x} ${y - 9}Z" fill="#fff"/>`).join("");
-  const GLOW = ["#ff2a45", "#dfe8ff", "#9b7bff", "#ff7a18", "#19c98a", "#ffd45a", "#5ed6ff", "#ff1a1a", "#2f8bff", "#b266ff", "#ffc400"];
+  const GLOW = ["#ff2a45", "#dfe8ff", "#9b7bff", "#ff7a18", "#19c98a", "#ffd45a", "#5ed6ff", "#ff1a1a", "#2f8bff", "#b266ff", "#ffc400", "#e3102e", "#a66bff", "#ffe27a", "#c0206a"];
   const frameSvg = (i) => `<svg class="orn" style="--glow:${GLOW[i]}" viewBox="0 0 160 160" aria-hidden="true">${FRAME_LIST[i][2]()}${STAR}</svg>`;
   const myLevel = () => Math.max(cloudLv, 1 + S.totalWatched());
   const frameOpen = (i) => Auth.isDev() || (!!FRAME_LIST[i] && myLevel() >= FRAME_LIST[i][1]);
