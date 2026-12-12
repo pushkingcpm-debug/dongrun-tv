@@ -9,6 +9,10 @@
       "destination": "/api/sanka?__p=:path*"
     },
     {
+      "source": "/senplay/:path*",
+      "destination": "/api/senplay?__p=:path*"
+    },
+    {
       "source": "/anime/:slug",
       "destination": "/api/page?slug=:slug"
     },
@@ -36,6 +40,9 @@
       "maxDuration": 60
     },
     "api/resolve.js": {
+      "maxDuration": 30
+    },
+    "api/senplay.js": {
       "maxDuration": 30
     }
   }

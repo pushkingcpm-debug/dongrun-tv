@@ -469,6 +469,7 @@
   const BROWSE_TABS = [
     { key: "latest", label: "Terbaru" }, { key: "ongoing", label: "Ongoing" }, { key: "completed", label: "Tamat" }, { key: "movie", label: "Movie" },
     { key: "hub-popular", label: "Popular" }, { key: "hub-latest", label: "Donghub" }, { key: "hub-genre", label: "Genre Donghub", href: "#/genre-hub" },
+    { key: "dhv-latest", label: "Donghive" }, { key: "dhv-popular", label: "Donghive Popular" }, { key: "axn-latest", label: "AnimeXin" }, { key: "axn-popular", label: "AnimeXin Popular" },
     { key: "az", label: "A–Z", href: "#/az/A" },
     { key: "anime", label: "Anime" }, { key: "anime-completed", label: "Anime Tamat" },
     { key: "anime-list", label: "Daftar Anime" }, { key: "kuindo-latest", label: "Anime Baru" }, { key: "kuindo-popular", label: "Anime Popular" }, { key: "kuindo-movie", label: "Anime Movie" }, { key: "anime-genre", label: "Genre Anime", href: "#/genre-anime" }, { key: "anime-jadwal", label: "Jadwal Anime", href: "#/schedule?s=anime" },
@@ -520,7 +521,7 @@
     page = Math.max(1, parseInt(page || "1", 10));
     setTab("explore"); mode("");
     const head = `${R.pageHead("Jelajah")}${R.chips(BROWSE_TABS, (t) => t.key === cat, tabHref, "scroll")}`;
-    if (cat === "anime" || cat === "anime-completed" || cat === "anime-list" || cat === "hub-popular" || cat === "hub-latest" || cat === "movie" || cat.startsWith("kuindo-")) { // katalog Anime: auto-load sampai habis
+    if (cat === "anime" || cat === "anime-completed" || cat === "anime-list" || cat === "hub-popular" || cat === "hub-latest" || cat === "movie" || cat.startsWith("kuindo-") || cat.startsWith("dhv-") || cat.startsWith("axn-")) { // katalog Anime: auto-load sampai habis
       app.innerHTML = head + infiniteShell;
       infiniteList((p) => API.list(cat, p), EMPTY_MSG[cat]);
       return;
@@ -847,7 +848,7 @@
       const withApi = (u) => (/dailymotion\.com/.test(u) && !/api=/.test(u) ? u + (u.includes("?") ? "&" : "?") + "api=postMessage" : u);
       const srvName = (i) => "DONGRUN Server " + (i + 1);
       const qOf = (u) => { const m = String(u).match(/(?:^|[^\d])(2160|1440|1080|720|480|360)p?(?:[^\d]|$)/); return m ? m[1] + "p" : ""; };
-      const srvOpts = () => servers.map((s, i) => `<option value="${i}">${srvName(i)}${qOf(s.url) ? " • " + qOf(s.url) : ""}${Sanka.isDirect(s.url) ? " • ArtPlayer" : ""}${hostOf(s.url) ? " • " + hostOf(s.url).replace(/^www\./, "") : ""}</option>`).join("");
+      const srvOpts = () => servers.map((s, i) => `<option value="${i}">${srvName(i)}${qOf(s.url) ? " • " + qOf(s.url) : ""}${Sanka.isDirect(s.url) ? " • ArtPlayer" : ""}</option>`).join("");
       const syncSrv = () => { const sel = document.getElementById("srvSel"), l = document.getElementById("srvLbl"); if (!sel || !l) return; const i = +sel.value || 0, q = servers[i] ? qOf(servers[i].url) : ""; l.textContent = "Server " + (i + 1) + (q ? " • " + q : ""); };
 
       if (seriesSlug && sd) S.addHistory({ slug: seriesSlug, title: sd.title, image, episode: epNo, episodeSlug: epSlug });

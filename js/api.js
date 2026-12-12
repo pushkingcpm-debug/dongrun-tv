@@ -12,7 +12,11 @@ const DongRunAPI = (() => {
   const EXT = String((typeof window !== "undefined" && window.DR_PROXY) || "").replace(/\/+$/, "");
   // v46: proxy luar (egress bukan Cloudflare) → proxy same-origin → langsung (butuh CORS dari sumber; biasanya ditolak)
   const ORIGINS = [...(EXT ? [EXT + "/sanka"] : []), "/sanka", DIRECT_BASE];
-  const ROOT = { donghua: "/donghua", anime: "/oploverz", donghub: "/donghub", kuindo: "/animekuindo" }; // v44: Anime = SankaVollerei Oploverz → /sanka/oploverz/*
+  // v64: senplay.web.id — Donghive & AnimeXin (resolver di server mereka: /episode/:slug/stream → fail langsung .m3u8/.mp4)
+  const SEN_SRC = new Set(["dhive", "axin"]);
+  const SEN_ORIGINS = ["/senplay", "https://senplay.web.id/api"]; // same-origin proxy dulu, langsung (kalau CORS dibolehkan) sebagai cadangan
+  let senIdx = 0;
+  const ROOT = { donghua: "/donghua", anime: "/oploverz", donghub: "/donghub", kuindo: "/animekuindo", dhive: "/donghive", axin: "/animexin" }; // v44: Anime = SankaVollerei Oploverz → /sanka/oploverz/*
   // {p} = halaman (dibuang bila 1), {q} kata kunci, {slug}, {letter}
   const PATHS = {
     donghua: {
@@ -46,13 +50,27 @@ const DongRunAPI = (() => {
       detail: ["/detail/{slug}"], episode: ["/episode/{slug}"], search: ["/search/{q}"],
     },
   };
-  const AP = "anime~", HP = "hub~", KP = "kuindo~"; // awalan slug: anime~ = Oploverz, kuindo~ = Animekuindo (Anime), hub~ = Donghub (Donghua)
+  // v64 — Donghive: /donghive/manga/{latest,ongoing,completed,popular,genre/:g,type/:t,...}, /manga/:slug, /episode/:slug, /episode/:slug/stream, /schedule, /search
+  //        AnimeXin: /animexin/anime/{latest,ongoing,completed,popular,genre/:g,...}, /anime/:slug, /episode/:slug, /episode/:slug/stream, /schedule, /search
+  // Parameter halaman/kata kunci belum terdokumentasi di tangkapan layar → beberapa calon dicoba berurutan (lihat call()).
+  const senPaths = (seg) => ({
+    home: [`/${seg}/latest?page={p}`, `/${seg}/latest`], latest: [`/${seg}/latest?page={p}`, `/${seg}/latest/{p}`],
+    ongoing: [`/${seg}/ongoing?page={p}`, `/${seg}/ongoing/{p}`], completed: [`/${seg}/completed?page={p}`, `/${seg}/completed/{p}`],
+    popular: [`/${seg}/popular?page={p}`, `/${seg}/popular/{p}`], movie: [`/${seg}/type/movie?page={p}`, `/${seg}/type/movie/{p}`],
+    genre: [`/${seg}/genre/{slug}?page={p}`, `/${seg}/genre/{slug}/{p}`], schedule: ["/schedule"],
+    search: ["/search?q={q}", "/search?keyword={q}", "/search?query={q}", "/search?s={q}", `/${seg}/search?q={q}`],
+    detail: [`/${seg}/{slug}`], episode: ["/episode/{slug}"], stream: ["/episode/{slug}/stream"],
+  });
+  PATHS.dhive = senPaths("manga");
+  PATHS.axin = senPaths("anime");
+  const AP = "anime~", HP = "hub~", KP = "kuindo~", DP = "dhv~", XP = "axn~"; // awalan slug: anime~ = Oploverz, kuindo~ = Animekuindo (Anime), hub~ = Donghub (Donghua)
   const isKuindo = (s) => String(s || "").startsWith(KP);
+  const isSen = (s) => String(s || "").startsWith(DP) || String(s || "").startsWith(XP);
   const isAnime = (s) => String(s || "").startsWith(AP) || isKuindo(s); // semua judul Anime (Oploverz + Animekuindo)
   const isHub = (s) => String(s || "").startsWith(HP);
-  const rawSlug = (s) => { s = String(s || ""); return s.startsWith(AP) ? s.slice(AP.length) : isKuindo(s) ? s.slice(KP.length) : isHub(s) ? s.slice(HP.length) : s; };
-  const srcOf = (s) => (isKuindo(s) ? "kuindo" : String(s || "").startsWith(AP) ? "anime" : isHub(s) ? "donghub" : "donghua");
-  const PFX = { anime: AP, kuindo: KP, donghub: HP, donghua: "" };
+  const rawSlug = (s) => { s = String(s || ""); return s.startsWith(AP) ? s.slice(AP.length) : isKuindo(s) ? s.slice(KP.length) : isHub(s) ? s.slice(HP.length) : String(s).startsWith(DP) ? s.slice(DP.length) : String(s).startsWith(XP) ? s.slice(XP.length) : s; };
+  const srcOf = (s) => (isKuindo(s) ? "kuindo" : String(s || "").startsWith(AP) ? "anime" : isHub(s) ? "donghub" : String(s || "").startsWith(DP) ? "dhive" : String(s || "").startsWith(XP) ? "axin" : "donghua");
+  const PFX = { anime: AP, kuindo: KP, donghub: HP, donghua: "", dhive: DP, axin: XP };
 
   const LOCAL_URL = "/data/donghua.json";
   const cache = new Map();
@@ -111,14 +129,15 @@ const DongRunAPI = (() => {
       // v52: retry senyap. Pusingan 1 cuba semua laluan; kalau gagal sementara (lambat / 5xx / rangkaian), tunggu lalu ulang
       // dengan had masa lebih panjang. 403 / 429 / 503 TIDAK diulang (boleh buat IP pengguna kena block).
       const rounds = opt.tries === 1 ? 1 : 2, base = opt.timeout || 22000; // v56: lebih panjang daripada had proxy (20s)
-      const order = ORIGINS.map((_, i) => i).sort((a, b) => (a === originIdx ? -1 : b === originIdx ? 1 : a - b));
+      const OL = SEN_SRC.has(src) ? SEN_ORIGINS : ORIGINS, cur = SEN_SRC.has(src) ? senIdx : originIdx;
+      const order = OL.map((_, i) => i).sort((a, b) => (a === cur ? -1 : b === cur ? 1 : a - b));
       const skip = new Set();
       let lastErr, blocked = false;
       for (let round = 0; round < rounds; round++) {
         let transient = false;
         for (const oi of order) {
           if (skip.has(oi)) continue;
-          const url = ORIGINS[oi] + ROOT[src] + path;
+          const url = OL[oi] + ROOT[src] + path;
           try {
             const res = await limitedFetch(url, base + round * 4000, flag);
             if ([403, 429, 503].includes(res.status)) { skip.add(oi); blocked = true; const e = new Error(`API sibuk/diblokir (${res.status}) ${path}`); e.blocked = true; throw e; }
@@ -134,7 +153,7 @@ const DongRunAPI = (() => {
             if (json && (json.success === false || json.status === "error" || json.error === true)) throw new Error((json && json.message) || "API returned an error");
             cache.set(key, { v: json, t: Date.now() });
             lsSet(key, json);
-            setOrigin(oi);
+            if (SEN_SRC.has(src)) senIdx = oi; else setOrigin(oi);
             return json;
           } catch (e) {
             lastErr = e;
@@ -164,7 +183,7 @@ const DongRunAPI = (() => {
     const k = src + ":" + kind;
     const order = cands.map((_, i) => i).sort((a, b) => (a === chosen[k] ? -1 : b === chosen[k] ? 1 : a - b));
     let lastErr, lastJson;
-    const limited = kind === "detail" || kind === "episode";
+    const limited = kind === "detail" || kind === "episode" || kind === "stream";
     if (limited) await heavy.enter({ bg: !!opt.bg });
     try {
       for (const ci of order) {
@@ -322,6 +341,7 @@ const DongRunAPI = (() => {
     if (src === "anime") { o.format = o.type; o.slug = AP + o.slug; o.type = "Anime"; o.src = "anime"; }
     else if (src === "kuindo") { o.format = o.type; o.slug = KP + o.slug; o.type = "Anime"; o.src = "kuindo"; }
     else if (src === "donghub") { o.slug = HP + o.slug; o.src = "donghub"; if (!o.type) o.type = "Donghua"; }
+    else if (src === "dhive" || src === "axin") { o.slug = PFX[src] + o.slug; o.src = src; if (!o.type) o.type = "Donghua"; } // v64
     return o;
   };
   // buang judul kembar (slug beda, judul sama setelah dinormalkan); pilih yang paling lengkap: poster, lalu episode terbaru
@@ -402,6 +422,9 @@ const DongRunAPI = (() => {
     if (category === "kuindo-popular") return liveList("kuindo", "popular", { p }, true);
     if (category === "kuindo-movie") return liveList("kuindo", "movie", { p }, true);
 
+    // ---- v64: Donghive / AnimeXin (senplay) ----
+    const sm = category.match(/^(dhv|axn)-(latest|popular|ongoing|completed|movie)$/);
+    if (sm) return liveList(sm[1] === "dhv" ? "dhive" : "axin", sm[2], { p }, true);
     // ---- Donghub (sumber Donghua tambahan) ----
     if (category === "hub-latest") return liveList("donghub", "latest", { p }, true);
     if (category === "hub-popular") return liveList("donghub", "popular", { p }, true);
@@ -451,17 +474,22 @@ const DongRunAPI = (() => {
       const n = norm(text);
       const loc = n ? L.items.filter((i) => norm(i.title).includes(n) || norm(i.slug).includes(n)).map(item) : [];
       const t = { timeout: 8000, tries: 1 };
-      const [dl, al, kl] = await Promise.all([
+      const senSearch = (src) => call(src, "search", { q: text }, (j) => Sanka.normList(j).length > 0, t).then((j) => clean(Sanka.normList(j)).map((x) => live(x, src))).catch(() => []);
+      const [dl, al, kl, hv, ax] = await Promise.all([
         call("donghua", "search", { q: text }, () => true, t).then((j) => clean(Sanka.normList(j)).map((x) => live(x, "donghua"))).catch(() => []),
         call("anime", "search", { q: text }, () => true, t).then((j) => clean(Sanka.normList(j)).map((x) => live(x, "anime"))).catch(() => []),
         call("kuindo", "search", { q: text }, () => true, t).then((j) => clean(Sanka.normList(j)).map((x) => live(x, "kuindo"))).catch(() => []),
+        senSearch("dhive"), senSearch("axin"),
       ]);
       const seen = new Set(), out = [];
       [...dl, ...loc, ...al, ...kl].forEach((x) => { if (!seen.has(x.slug)) { seen.add(x.slug); out.push(x); } });
+      // v64: hasil senplay hanya ditambah untuk judul yang belum ada dari sumber lain (tidak menggantikan yang sudah jalan)
+      const have = new Set(out.map((x) => titleKey(x.title)));
+      [...hv, ...ax].forEach((x) => { const k = titleKey(x.title); if (!seen.has(x.slug) && !have.has(k)) { seen.add(x.slug); have.add(k); out.push(x); } });
       return dedupe(out);
     },
     async detail(slug, opt = {}) {
-      if (isAnime(slug) || isHub(slug)) { // anime~ / kuindo~ / hub~
+      if (isAnime(slug) || isHub(slug) || isSen(slug)) { // anime~ / kuindo~ / hub~ / dhv~ / axn~
         const xs = srcOf(slug), xp = PFX[xs];
         const json = await call(xs, "detail", { slug: rawSlug(slug) }, (j) => !!Sanka.normDetail(j).title, opt);
         const d = Sanka.normDetail(json);
@@ -526,7 +554,7 @@ const DongRunAPI = (() => {
     },
     // v38: cek pelan-pelan (1.5 dtk/judul) judul di layar yang belum pernah dicek /detail-nya; kembalikan slug yang ternyata tanpa episode
     async probe(list, max = 6) {
-      const todo = (list || []).filter((x) => x && x.slug && !isAnime(x.slug) && parseFloat(x.latestEpisode) > 0 && !/upcoming/i.test(x.status || "")
+      const todo = (list || []).filter((x) => x && x.slug && !isAnime(x.slug) && !isSen(x.slug) && parseFloat(x.latestEpisode) > 0 && !/upcoming/i.test(x.status || "")
         && !metaMap[x.slug] && !emptyMap[x.slug] && !probed.has(x.slug)).slice(0, max);
       const gone = [];
       for (const x of todo) {
@@ -554,11 +582,48 @@ const DongRunAPI = (() => {
     },
     metaOf: (slug) => metaMap[slug] || null,
     dedupe, exclude, titleKey,
-    isAnime, isHub,
+    isAnime, isHub, isSen,
     hubGenres: () => FALLBACK_GENRES,
 
     // v55: episod sama di sumber satu lagi → server tambahan. Gagal = senarai kosong.
     async extraServers(slug, title, epNo) {
+      const from = srcOf(slug);
+      if (from === "anime" || from === "kuindo") return [];
+      // v64: fail langsung hasil resolver senplay dulu (jadi Server 1), lalu sumber kembar lama
+      const [sen, old] = await Promise.all([this.senServers(slug, title, epNo).catch(() => []), this.twinServers(slug, title, epNo).catch(() => [])]);
+      return [...new Set([...sen, ...old])];
+    },
+
+    // v64: fail langsung dari /episode/:slug/stream (Donghive / AnimeXin). Slug dari sumber itu sendiri → terus; sumber lain → cari judul+episod yang sama.
+    async senServers(slug, title, epNo) {
+      const from = srcOf(slug);
+      const o = { timeout: 14000, tries: 1 };
+      const streamsOf = async (to, s) => {
+        let urls = [];
+        try { urls = Sanka.normWatch(await call(to, "stream", { slug: s }, () => true, o)).streams; } catch (_) {}
+        if (!urls.length) { try { urls = Sanka.normWatch(await call(to, "episode", { slug: s }, () => true, o)).streams.filter((u) => Sanka.isDirect(u)); } catch (_) {} } // /episode: hanya fail langsung
+        return urls;
+      };
+      if (SEN_SRC.has(from)) return streamsOf(from, rawSlug(slug));
+      if (from !== "donghua" && from !== "donghub") return [];
+      if (!title || !(parseFloat(epNo) > 0)) return [];
+      const bare = (t) => String(t || "").replace(/\([^)]*\)|\[[^\]]*\]/g, " ");
+      const key = (t) => { const si = seasonInfo(t); return titleKey(bare(t).replace(/\b(season\s*\d+|\d+(st|nd|rd|th)\s+season|s\d+)\b/gi, " ")) + ":" + si.n; };
+      const want = key(title), q = bare(title).replace(/\b(subtitle indonesia|sub indo|season\s*\d+)\b/gi, " ").replace(/\s+/g, " ").trim();
+      const one = async (to) => {
+        const res = Sanka.normList(await call(to, "search", { q }, (j) => Sanka.normList(j).length > 0, o));
+        const found = res.find((x) => key(x.title) === want);
+        if (!found) return [];
+        const d = Sanka.normDetail(await call(to, "detail", { slug: found.slug }, (j) => !!Sanka.normDetail(j).title, o));
+        const n = parseFloat(epNo);
+        const ep = d.episodes.find((e) => parseFloat(e.episode) === n) || d.episodes.find((e) => new RegExp("(^|[^0-9])" + n + "([^0-9]|$)").test(String(e.slug || "")));
+        return ep ? streamsOf(to, ep.slug) : [];
+      };
+      const all = await Promise.all(["dhive", "axin"].map((to) => one(to).catch(() => [])));
+      return all.flat();
+    },
+
+    async twinServers(slug, title, epNo) {
       const from = srcOf(slug);
       if (from !== "donghua" && from !== "donghub") return [];
       const to = from === "donghua" ? "donghub" : "donghua";
@@ -625,13 +690,16 @@ const DongRunAPI = (() => {
         }
       }
       let w, lastE;
+      let senDirect = []; // v64: Donghive/AnimeXin → fail langsung dari resolver (/episode/:slug/stream) jadi Server 1
+      if (SEN_SRC.has(src)) { try { senDirect = Sanka.normWatch(await call(src, "stream", { slug: s }, () => true, { timeout: 14000, tries: 1 })).streams; } catch (_) {} }
       const hasVideo = (j) => Sanka.normWatch(j).streams.length > 0;
       // v59: sehingga 3 percubaan (jeda 1.2s / 2.5s); 404 sebenar & sekatan (403/429/503) tidak diulang
-      for (let a = 0; a < 3 && !(w && w.streams.length); a++) {
+      for (let a = 0; a < 3 && !(w && w.streams.length) && !senDirect.length; a++) {
         if (a) await sleep(a === 1 ? 1200 : 2500);
         try { w = Sanka.normWatch(await call(src, "episode", { slug: s }, hasVideo)); lastE = null; }
         catch (e) { lastE = e; if (e && (e.terminal || e.blocked)) break; }
       }
+      if (senDirect.length) w = { ...(w || { title: "", episode: "", slug: s, series: null, downloads: [] }), streams: [...new Set([...senDirect, ...(w ? w.streams : [])])] };
       // v59: masih tiada video → cuba sumber kembar (Anichin ↔ Donghub) sebelum mengalah
       if (!w || !w.streams.length) {
         try { const more = await this.extraServers(slug, (w && w.title) || "", (w && w.episode) || ""); if (more.length) w = { ...(w || { title: "", episode: "", slug: s, series: null, downloads: [] }), streams: more }; } catch (_) {}

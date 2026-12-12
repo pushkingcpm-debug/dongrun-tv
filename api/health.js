@@ -14,6 +14,17 @@ const shape = (o, dep = 0) => (o && typeof o === "object" && dep < 3
 module.exports = async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*"); res.setHeader("Cache-Control", "no-store");
   const q = req.query || {};
+  // v64: /api/health?sen=/donghive/manga/latest  atau  ?sen=/donghive/episode/<slug>/stream → status + struktur JSON senplay (untuk selaraskan pembaca respons)
+  if (q.sen) {
+    const path = String(q.sen);
+    if (!/^\/(donghive|animexin)\/[A-Za-z0-9_\-./~%?=&]*$/.test(path) || path.includes("..")) { res.status(400).json({ error: "laluan mesti /donghive/... atau /animexin/..." }); return; }
+    try {
+      const r = await fetch("https://senplay.web.id/api" + path, { headers: { Accept: "application/json", "User-Agent": UA, Referer: "https://senplay.web.id/donghua" }, signal: AbortSignal.timeout(20000) });
+      const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (_) {}
+      res.status(200).json({ http: r.status, json: !!j, structure: j ? shape(j) : undefined, snippet: j ? undefined : t.slice(0, 200), watch: j ? Sanka.normWatch(j).streams.slice(0, 5) : undefined, list: j ? Sanka.normList(j).slice(0, 3).map((x) => ({ slug: x.slug, title: x.title })) : undefined });
+    } catch (e) { res.status(200).json({ error: String(e.message) }); }
+    return;
+  }
   if (q.d) {
     const src = DETAIL[q.s] ? q.s : "donghua";
     try {
@@ -33,5 +44,5 @@ module.exports = async (req, res) => {
     const r = await fetch(SITE + "/anime/donghua/ongoing/1", { headers: H, signal: AbortSignal.timeout(8000) });
     sanka = { status: r.status, snippet: (await r.text()).slice(0, 160) };
   } catch (e) { sanka = { error: String(e.message) }; }
-  res.status(200).json({ proxy: "aktif (vercel)", version: 60, dl: true, stream: true, sanka });
+  res.status(200).json({ proxy: "aktif (vercel)", version: 64, dl: true, stream: true, sanka });
 };

@@ -1,3 +1,11 @@
+## v64 — senplay.web.id (Donghive + AnimeXin) + resolver
+**Wajib deploy semula ke Vercel** (fungsi baharu `api/senplay.js`, `vercel.json` berubah).
+- **Penyedia baharu**: Donghive (`/api/donghive/...`) dan AnimeXin (`/api/animexin/...`) dari https://senplay.web.id/donghua — lewat proksi same-origin `/senplay/*` (`api/senplay.js`; hanya dua penyedia itu dibenarkan).
+- **Resolver → Server 1**: `/episode/:slug/stream` (pelayan mereka mengurai hos luar jadi `.m3u8`/`.mp4`) dipanggil untuk SETIAP episod Donghua (Anichin, Donghub, Donghive, AnimeXin) lalu fail langsung dinaikkan jadi Server 1 di ArtPlayer (tanpa iframe/iklan). Gagal → pemain lama jalan seperti biasa.
+- **Jelajah**: tab Donghive, Donghive Popular, AnimeXin, AnimeXin Popular. **Cari**: judul yang belum ada dari sumber lain ditambah dari kedua penyedia ini. Slug berawalan `dhv~` / `axn~`.
+- **Diagnostik**: `/api/health?sen=/donghive/manga/latest` atau `?sen=/donghive/episode/<slug>/stream` → status, struktur JSON, dan stream yang terbaca. **Tampal keluarannya kalau senarai/episod kosong** (nama parameter `page`/`q` dan bentuk JSON dianggap; saya tak bisa memanggil API sebenar dari sini).
+- Diuji dengan upstream palsu: senarai, cari (percubaan parameter berurutan), `/stream` → Server 1. **Belum diuji** pada senplay & Vercel sebenar.
+
 ## v60 — sedia untuk public
 **Wajib deploy semula ke Vercel** (ada fungsi baharu `api/page.js`, `api/sitemap.js` dan `vercel.json` berubah).
 - **Home**: senarai Donghua + Anime dimuat serentak & disimpan (`dr:home`), poster Anime dipanaskan; tab Semua/Donghua/Anime terus keluar.
