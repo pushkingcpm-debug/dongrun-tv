@@ -84,7 +84,7 @@
       slug: slugOf(i, A.seriesSlug) || slugOf(i),
       title: pick(i, A.title),
       image: img,
-      latestEpisode: (() => { const v = pick(i, A.ep); return v.length <= 40 ? digits(v) : ""; })(),
+      latestEpisode: (() => { const v = pick(i, A.ep); const n = v.length <= 40 ? digits(v) : ""; return n || (String(pick(i, ["slug", "url", "link", "href"])).match(/-episode-(\d+)/i) || [])[1] || ""; })(),
       status: pick(i, A.status),
       type: pick(i, A.type),
       rating: pick(i, A.rating),
@@ -440,7 +440,18 @@
     return out;
   }
 
+  // v57: buang tajuk yang melekat di awal sinopsis ("JudulTujuh tahun…"); ayat biasa "Judul adalah…" dikekalkan
+  function cleanSynopsis(syn, title) {
+    const s = String(syn || "").trim(), t = String(title || "").trim();
+    const names = [t, t.replace(/\s*(subtitle indonesia|sub indo)\s*$/i, ""), t.replace(/\s*(season\s*\d+|s\d+)\b.*$/i, "")];
+    for (const n of names) {
+      if (n.length < 4 || s.slice(0, n.length).toLowerCase() !== n.toLowerCase()) continue;
+      const rest = s.slice(n.length);
+      if (/^[A-Z“"]/.test(rest) || /^\s*([:|–—\n]|-\s)/.test(rest)) return rest.replace(/^[\s:|–—-]+/, "");
+    }
+    return s;
+  }
   const noDup = (t) => String(t || "").replace(/^\s*(.{4,}?)(?:\s*[-–—:|]?\s*\1)+(?=$|\s|[(\[:–-])/i, "$1").trim();
   const clean = (f) => (...a) => { const o = f(...a); if (o && o.title) o.title = noDup(o.title); return o; };
-  return { noDup, A, findEpisodes, fillEpisodeGaps, noteServer, isDirect, isHlsUrl, unwrapDirect, rankStream, streamLabel, isBadEmbed, fixStream, isObj, pick, slugOf, digits, normItem: clean(normItem), normList: (...a) => normList(...a).map((x) => ({ ...x, title: noDup(x.title) })), normDetail: clean(normDetail), normEpisodes, normWatch, normSchedule, findRows, allRows, pageInfo, fixUrl, DIRECT, EN };
+  return { cleanSynopsis, noDup, A, findEpisodes, fillEpisodeGaps, noteServer, isDirect, isHlsUrl, unwrapDirect, rankStream, streamLabel, isBadEmbed, fixStream, isObj, pick, slugOf, digits, normItem: clean(normItem), normList: (...a) => normList(...a).map((x) => ({ ...x, title: noDup(x.title) })), normDetail: clean(normDetail), normEpisodes, normWatch, normSchedule, findRows, allRows, pageInfo, fixUrl, DIRECT, EN };
 });

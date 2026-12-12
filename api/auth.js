@@ -26,6 +26,17 @@ function who(req) {
 }
 const level = async (low) => 1 + (await db("SCARD", "seen:" + low));
 
+// v58: XP ikut tempoh (zon waktu UTC+8). 1 episod baharu = 10 XP.
+const FRAME_REQ = [1, 10, 50, 100, 500, Infinity, 200, 1000, 2500, 5000, Infinity];
+function xpKey(period) {
+  const d = new Date(Date.now() + 8 * 36e5);
+  if (period === "w") d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); // Isnin
+  return "xp:" + period + ":" + d.toISOString().slice(0, period === "m" ? 7 : 10);
+}
+async function addXp(low) {
+  for (const p of ["d", "w", "m"]) { const k = xpKey(p); await db("ZINCRBY", k, 10, low); await db("EXPIRE", k, 40 * 86400); }
+}
+
 module.exports = async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const out = (o, s = 200) => res.status(s).json(o);
@@ -36,6 +47,15 @@ module.exports = async (req, res) => {
     const low = me && me.n.toLowerCase();
 
     if (p === "me") return me ? out({ ok: true, name: me.n, role: me.r }) : fail("Sesi habis, silakan masuk lagi.", 401);
+
+    if (p === "leaderboard" && ["d", "w", "m"].includes(req.query.period)) {
+      const z = await db("ZRANGE", xpKey(req.query.period), 0, 19, "REV", "WITHSCORES"), top = [];
+      for (let i = 0; i < z.length && top.length < 10; i += 2) {
+        if (z[i] === "zamri") continue; // akaun Developer tidak disenaraikan
+        top.push({ name: (await db("HGET", "disp", z[i])) || (await db("HGET", "names", z[i])) || z[i], xp: +z[i + 1], level: await level(z[i]), frame: +(await db("HGET", "frame", z[i])) || 0 });
+      }
+      return out({ ok: true, top });
+    }
 
     if (p === "leaderboard") {
       const z = await db("ZRANGE", "lb", 0, 9, "REV", "WITHSCORES"), top = [];
@@ -85,13 +105,15 @@ module.exports = async (req, res) => {
       const eps = (Array.isArray(b.episodes) ? b.episodes : []).filter((x) => typeof x === "string" && x && x.length <= 200);
       // import sekali (riwayat lama, maks 500), selepas itu maks 1 episod seminit
       if (eps.length) {
-        if (await db("SET", "imp:" + low, 1, "NX")) await db("SADD", "seen:" + low, ...eps.slice(-500));
+        if (await db("SET", "imp:" + low, 1, "NX")) { const n = await db("SADD", "seen:" + low, ...eps.slice(-500)); if (eps.length === 1 && n && me.r !== "dev") await addXp(low); }
         else {
           const last = eps[eps.length - 1];
-          if (!(await db("SISMEMBER", "seen:" + low, last)) && (await db("SET", "cd:" + low, 1, "NX", "EX", 60))) await db("SADD", "seen:" + low, last);
+          if (!(await db("SISMEMBER", "seen:" + low, last)) && (await db("SET", "cd:" + low, 1, "NX", "EX", 60))) { await db("SADD", "seen:" + low, last); if (me.r !== "dev") await addXp(low); }
         }
       }
       const lv = await level(low);
+      const fr = Number.isInteger(b.frame) && lv >= FRAME_REQ[b.frame] ? b.frame : 0;
+      await db("HSET", "frame", low, fr);
       if (me.r !== "dev") await db("ZADD", "lb", lv, low);
       return out({ ok: true, level: lv });
     }
@@ -109,7 +131,7 @@ module.exports = async (req, res) => {
       const text = String(b.text || "").trim().slice(0, 300);
       if (!slug || !text) return fail("Komentar kosong.");
       if (!(await db("SET", "ccd:" + low, 1, "NX", "EX", 10))) return fail("Tunggu sebentar sebelum komen lagi.", 429);
-      const c = { name: (await db("HGET", "disp", low)) || (me.r === "dev" ? "DONGRUNMU" : me.n), role: me.r === "dev" ? "dev" : "", lv: await level(low), ep: String(b.ep || "").slice(0, 20), text, t: Date.now() };
+      const c = { id: "DR-" + String([...me.n.toLowerCase()].reduce((h, x) => (h * 31 + x.charCodeAt(0)) >>> 0, 7) % 1000000).padStart(6, "0"), name: (await db("HGET", "disp", low)) || (me.r === "dev" ? "DONGRUNMU" : me.n), role: me.r === "dev" ? "dev" : "", lv: await level(low), ep: String(b.ep || "").slice(0, 20), text, t: Date.now() };
       await db("LPUSH", "c:" + slug, JSON.stringify(c));
       await db("LTRIM", "c:" + slug, 0, 49);
       return out({ ok: true });

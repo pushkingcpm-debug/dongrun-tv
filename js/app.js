@@ -16,6 +16,26 @@
   let heroTimer = null;
   let msgHandler = null;
   let livePlayer = null; // pemain custom (js/player.js) yang sedang aktif
+  // v58: pemain mini terapung (hanya pemain DongRun; iframe akan dimuat semula bila dipindah)
+  let mini = null, resume = null;
+  function closeMini() { if (!mini) return; const m = mini; mini = null; try { m.pl.destroy(); } catch (_) {} m.box.remove(); }
+  function floatPlayer() {
+    const pl = livePlayer;
+    if (!pl || !pl.host || !mini && (!pl.art.video || pl.art.video.paused)) return;
+    livePlayer = null;
+    if (pl.isFs()) pl.toggleFs();
+    const v = pl.art.video, box = document.createElement("div");
+    box.id = "mini";
+    box.innerHTML = `<button type="button" class="mini-open" aria-label="Besarkan"></button><button type="button" class="mini-x" aria-label="Tutup">✕</button><i class="mini-bar"></i>`;
+    pl.host.classList.remove("pl-hfake", "pl-hrot"); document.documentElement.classList.remove("pl-noscroll");
+    box.prepend(pl.host); document.body.appendChild(box);
+    mini = { pl, box, hash: playingHash };
+    v.addEventListener("timeupdate", () => { box.querySelector(".mini-bar").style.width = (v.currentTime / v.duration || 0) * 100 + "%"; });
+    box.querySelector(".mini-x").onclick = closeMini;
+    box.querySelector(".mini-open").onclick = () => { resume = { hash: mini.hash, t: v.currentTime }; location.hash = mini.hash; };
+    v.play().catch(() => {});
+  }
+  let playingHash = "";
   const killPlayer = () => { if (livePlayer) { try { livePlayer.destroy(); } catch (_) {} livePlayer = null; } };
   const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-presentation";
   let nav = 0; // naik setiap pindah halaman
@@ -455,12 +475,12 @@
       const first = eps.slice().sort((a, b) => num(a.episode) - num(b.episode))[0] || null;
       const playEp = hist ? eps.find((e) => sameEp(e, hist.episodeSlug)) || first : first;
       const saved = S.inWatchlist(slug);
-      const synopsis = d.synopsis || "Sinopsis belum tersedia.";
+      const synopsis = Sanka.cleanSynopsis(d.synopsis, d.title) || "Sinopsis belum tersedia.";
       const genres = d.genres || [];
 
       app.innerHTML = `
         <section class="d-hero">
-          ${R.pic(item, "d-bg")}
+          ${R.pic(item, "d-full")}
           <div class="d-shade"></div>
           <div class="d-bar">
             <button class="icon-btn glass" onclick="history.length>1?history.back():(location.hash='#/')" aria-label="Kembali">${I.back}</button>
@@ -473,20 +493,18 @@
             <button id="popCopy">Salin link</button>
             <button id="popWl">${saved ? "Hapus dari Watchlist" : "Tambah ke Watchlist"}</button>
           </div>
-          <div class="d-card">${R.pic(item, "d-poster")}</div>
           <div class="d-main">
             <h1>${R.esc(d.title)}</h1>
-            <div class="d-rate">${d.rating ? `${I.star}<b>${R.esc(d.rating)}</b>` : ""}</div>
-            <div class="chips"><span class="chip solid">${R.esc(typeLabel(d.type))}</span>${genres.slice(0, 2).map((g) => `<span class="chip solid">${R.esc(GENRE_LABEL[g] || g)}</span>`).join("")}</div>
+            <div class="chips">${d.rating ? `<span class="chip solid">★ ${R.esc(d.rating)}</span>` : ""}<span class="chip solid">${R.esc(typeLabel(d.type))}</span>${genres.slice(0, 2).map((g) => `<span class="chip solid">${R.esc(GENRE_LABEL[g] || g)}</span>`).join("")}</div>
+            <div class="d-cta">
+              ${playEp ? `<a class="btn btn-red" href="#/watch/${encodeURIComponent(playEp.slug)}">${I.play} ${hist ? "Lanjut" : "Tonton"} Eps ${R.esc(playEp.episode)}</a>` : `<span class="btn btn-ghost disabled">Belum ada episode</span>`}
+              <button type="button" class="btn btn-ghost" id="wlBtn">🔔 Watchlist</button>
+            </div>
           </div>
         </section>
 
         <div class="d-body">
           <p class="d-short">${R.esc(synopsis)}</p>
-          <div class="d-cta">
-            ${playEp ? `<a class="btn btn-red wide" href="#/watch/${encodeURIComponent(playEp.slug)}">${I.play} ${hist ? "Lanjutkan Ep " + R.esc(playEp.episode) : "Tonton Sekarang"}</a>` : `<span class="btn btn-ghost wide disabled">Belum ada episode</span>`}
-            <button class="btn-sq" id="wlBtn" aria-label="Watchlist">${I.bookmark}</button>
-          </div>
           <div class="tabs3">
             <a href="#/anime/${encodeURIComponent(slug)}" class="${tab === "detail" ? "active" : ""}">Detail</a>
             <a href="#/anime/${encodeURIComponent(slug)}?t=episode" class="${tab === "episode" ? "active" : ""}">Episode</a>
@@ -535,6 +553,7 @@
   let cmtSort = "top";
   const LV_DEV = `<span class="lv-badge dev">Lv. MAX</span>${DEV_BADGE}`;
   const lvBadge = (c) => (c.role === "dev" ? LV_DEV : `<span class="lv-badge">Lv. ${c.lv || 1}</span>`);
+  const rankOf = (c) => (c.role === "dev" ? "👑 Maharaja" : [[500, "Immortal"], [100, "Legenda"], [50, "Master"], [10, "Pendekar"], [0, "Pemula"]].find((r) => (c.lv || 1) >= r[0])[1]);
   const HEART = `<svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.3-9.4C1.5 8 3.7 4.5 7 4.5c2 0 3.4 1 5 3 1.6-2 3-3 5-3 3.3 0 5.5 3.5 4.3 7.1C19.5 16.4 12 21 12 21z"/></svg>`;
   function ago(t) {
     const m = Math.floor((Date.now() - t) / 60000);
@@ -554,9 +573,10 @@
       <div class="cmt">
         <span class="av${c.role === "dev" ? " dev" : ""}">${R.esc(c.name.charAt(0).toUpperCase())}</span>
         <div class="cmt-main">
-          <div class="cmt-top"><b>${R.esc(c.name)}</b>${lvBadge(c)}<time>${ago(c.t)}</time></div>
+          <div class="cmt-top"><b>${R.esc(c.name)}</b>${c.id ? `<small class="cmt-id">#${R.esc(c.id)}</small>` : ""}<time>${ago(c.t)}</time></div>
+          <div class="cmt-lv">${c.role === "dev" ? DEV_BADGE : ""}${c.role === "dev" ? `<span class="lv-badge dev">Lv. MAX</span>` : lvBadge(c)}</div>
           <p>${R.esc(c.text)}</p>
-          <div class="cmt-act"><button type="button" class="like${c.liked ? " on" : ""}" data-t="${c.t}" aria-label="Suka">${HEART}<span>${c.likes || ""}</span></button>${c.ep ? `<span class="cmt-ep">Ep ${R.esc(c.ep)}</span>` : ""}</div>
+          <div class="cmt-act"><button type="button" class="like${c.liked ? " on" : ""}" data-t="${c.t}" aria-label="Suka">${HEART}<span>${c.likes || ""}</span></button>${c.ep ? `<span class="cmt-ep">Ep ${R.esc(c.ep)}</span>` : ""}<span class="cmt-rank${c.role === "dev" ? " dev" : ""}">${rankOf(c)}</span></div>
         </div>
       </div>`;
     return `
@@ -653,7 +673,7 @@
       if (seriesSlug && sd) S.addHistory({ slug: seriesSlug, title: sd.title, image, episode: epNo, episodeSlug: epSlug });
 
       const title = Sanka.noDup((sd && sd.title) || ep.title || "");
-      const synopsis = (sd && sd.synopsis) || "";
+      const synopsis = sd ? Sanka.cleanSynopsis(sd.synopsis, sd.title) : "";
       const dlList = (ep.downloads || []).filter((d) => d && d.url);
       const ICO = {
         srv: `<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg>`,
@@ -680,7 +700,6 @@
             <button type="button" class="w-pill" id="repBtn">${ICO.flag}<span>Report</span></button>
           </div>
           <p class="muted w-hint">Video tidak jalan? Pilih server lain, atau <a class="lnk" id="openSrc" target="_blank" rel="noopener" href="${R.esc(servers[0] ? servers[0].url : "#")}" ${servers.length ? "" : "hidden"}>buka pemutar di tab baru</a>.</p>
-          ${servers.length > 1 ? `<button type="button" class="w-skip" id="skipSrv">⏭ Video blocked / tidak jalan? Coba server berikutnya</button>` : ""}
 
           <div class="w-nav3">
             ${prev ? `<a class="w-step" href="#/watch/${encodeURIComponent(prev.slug)}">${I.back}<span>Ep ${R.esc(prev.episode)}</span></a>` : `<span class="w-step off">${I.back}<span>Sebelumnya</span></span>`}
@@ -778,16 +797,22 @@
           DongRunPlayer.mount(playerBox, {
             url, title, episode: epNo, hasPrev: !!prev, hasNext: !!next[0],
             onPrev: () => prev && goEp(prev), onNext: () => next[0] && goEp(next[0]),
-            onEnded: () => { if (S.autoNext() && next[0]) goNext(); },
+            onEnded: () => { if (mini) return; if (S.autoNext() && next[0]) goNext(); },
             onBack: () => (history.length > 1 ? history.back() : (location.hash = "#/")),
             onError: () => {
+              if (mini) return closeMini();
               if (id !== nav2) return;
               // v40: fail langsung gagal → pindah otomatis ke server berikutnya (sekali per server)
-              const i = servers.findIndex((s) => s.url === url), nx = servers[i + 1];
-              if (!picked && nx && !failed.has(url)) { failed.add(url); toast("Server gagal — pindah ke " + srvName(i + 1)); const sel = document.getElementById("srvSel"); if (sel) sel.value = String(i + 1); syncSrv(); setSource(nx.url); }
-              else toast("Video gagal dimuat — coba server lain");
+              failed.add(url);
+              const ni = servers.findIndex((s) => !failed.has(s.url)); // v57: pindah senyap, cuba setiap server sekali
+              if (ni < 0) return toast("Video gagal dimuat — coba server lain");
+              const sel = document.getElementById("srvSel"); if (sel) sel.value = String(ni);
+              syncSrv(); trackSwitch(servers[ni].url); setSource(servers[ni].url);
             },
-          }).then((pl) => { if (id !== nav2 || my !== nav) pl.destroy(); else livePlayer = pl; })
+          }).then((pl) => { if (id !== nav2 || my !== nav) pl.destroy(); else {
+              livePlayer = pl; playingHash = location.hash;
+              if (resume && resume.hash === location.hash) { const t = resume.t, v = pl.art.video; resume = null; const go = () => { v.currentTime = t; }; if (v.readyState) go(); else v.addEventListener("loadedmetadata", go, { once: true }); }
+            } })
             .catch(() => { if (id === nav2) { playerBox.classList.remove("is-art"); toast("Pemain gagal dimuat"); } });
           return;
         }
@@ -813,13 +838,6 @@
       let srcSince = Date.now();
       const trackSwitch = (toUrl) => { if (curUrl && curUrl !== toUrl && Date.now() - srcSince < 25000 && !DongRunPlayer.isDirect(curUrl)) Sanka.noteServer(curUrl, false); if (picked) Sanka.noteServer(toUrl, true); srcSince = Date.now(); };
       document.getElementById("srvSel").addEventListener("change", (e) => { picked = true; syncSrv(); const s = servers[+e.target.value]; if (s) { trackSwitch(s.url); setSource(s.url); } });
-      const skipBtn = document.getElementById("skipSrv");
-      if (skipBtn) skipBtn.addEventListener("click", () => {
-        const sel = document.getElementById("srvSel"); if (!sel || !servers.length) return;
-        const i = servers.findIndex((x) => x.url === curUrl), ni = (i + 1) % servers.length;
-        picked = true; sel.value = String(ni); syncSrv(); trackSwitch(servers[ni].url); setSource(servers[ni].url);
-        toast("Pindah ke " + srvName(ni));
-      });
       document.getElementById("fsBtn").addEventListener("click", async () => {
         if (livePlayer) return livePlayer.toggleFs();
         const box = document.getElementById("player"), go = box.requestFullscreen || box.webkitRequestFullscreen;
@@ -1028,9 +1046,19 @@
     ["Tanduk Naga", 500, () => mirror(P("M42 42C16 38 8 20 15 3 20 19 34 22 56 29Z", "#19c98a", 'stroke="#c8ffe8" stroke-width="1.5"') + P("M29 66L9 61 26 80ZM27 92L8 98 31 107Z", "#0c8f63"), "fx-breathe") + ORB(55, "#19c98a", 'stroke-width="5" stroke-dasharray="11 3"') + P("M70 134L80 154 90 134 80 140Z", "#19c98a")],
     ["Mahkota Developer", Infinity, () => `<g class="fx-spin">${around(12, P("M80 9L83 21 80 27 77 21Z", "#ffd45a"))}</g>${mirror(P("M29 100C10 92 5 72 9 54 17 68 24 71 30 73 25 82 25 90 29 100Z", "#d80f2a", 'stroke="#ffd45a" stroke-width="2"'), "fx-flap")}${ORB(56, "#ffd45a", 'stroke-width="5"')}${ORB(61, "#d80f2a", 'stroke-width="3"')}<g class="fx-float">${P("M52 30L49 3 66 16 80 0 94 16 111 3 108 30Q80 20 52 30Z", "#ffd45a", 'stroke="#8a5a00" stroke-width="2"')}${P("M80 10L86 18 80 25 74 18Z", "#e3102e")}</g>`],
   ];
+  FRAME_LIST.push(
+    ["Mahkota Kristal Ais", 200, () => `<g class="fx-spin">${around(8, P("M80 10L86 24 80 33 74 24Z", "#d9f6ff", 'stroke="#53c7ff"'))}</g>${ORB(55, "#8fe3ff", 'stroke-width="5"')}<g class="fx-float">${P("M54 32L50 10 66 20 70 2 80 16 90 2 94 20 110 10 106 32Q80 22 54 32Z", "#b8ecff", 'stroke="#2b8fd6" stroke-width="2"')}</g>`],
+    ["Api Merah Membara", 1000, () => `<g class="fx-breathe">${around(12, P("M71 26Q66 12 80 0Q78 12 89 17Q92 22 89 27Z", "#e3102e") + P("M75 26Q74 17 81 11Q80 19 85 26Z", "#ff9d1f"))}</g>${ORB(55, "#ff2a1f", 'stroke-width="6"')}`],
+    ["Aura Naga Biru-Hitam", 2500, () => `<g class="fx-spin">${[0, 180].map((r) => `<g transform="rotate(${r} 80 80)">${P("M80 14C118 14 146 44 146 80L134 70 138 88C128 52 108 30 74 28L62 14 76 19Z", "#0b1430", 'stroke="#2f8bff" stroke-width="2.5"')}<circle cx="73" cy="20" r="2.5" fill="#7fe0ff"/></g>`).join("")}</g>${ORB(55, "#1f5bff", 'stroke-width="4"')}`],
+    ["Cincin Petir Kosmik", 5000, () => `<g class="fx-spin">${around(6, P("M82 2L72 22H80L74 38 92 16H83L90 2Z", "#ffe95c", 'stroke="#a15bff" stroke-width="1.5"'))}</g><g class="fx-rev">${ORB(63, "#a15bff", 'stroke-width="3" stroke-dasharray="22 8 4 8"')}</g>${ORB(55, "#5ee7ff", 'stroke-width="3"')}`],
+    ["Mahkota Agung Developer", Infinity, () => `<g class="fx-spin">${around(16, P("M80 2L83 20 80 28 77 20Z", "#ffe27a"))}</g><g class="fx-rev">${around(8, P("M80 14L86 22 80 30 74 22Z", "#e3102e", 'stroke="#ffd45a"'))}</g>${mirror(P("M30 108C4 98-4 62 8 34 10 52 18 58 25 60 14 40 18 24 28 14 27 36 34 44 43 46 26 64 22 88 30 108Z", "#ffd45a", 'stroke="#b30d24" stroke-width="2"'), "fx-flap")}${ORB(56, "#ffd45a", 'stroke-width="6"')}<g class="fx-float">${P("M44 30L38-2 60 14 66-8 80 8 94-8 100 14 122-2 116 30Q80 16 44 30Z", "#ffd45a", 'stroke="#8a5a00" stroke-width="2"')}${P("M80 4L88 14 80 23 72 14Z", "#e3102e", 'stroke="#fff"')}<circle cx="60" cy="19" r="3.5" fill="#4fd8ff"/><circle cx="100" cy="19" r="3.5" fill="#4fd8ff"/></g>`],
+  );
+  const STAR = [[18, 34, 0], [142, 46, .5], [132, 132, 1], [28, 128, 1.5]].map(([x, y, d]) => `<path class="star" style="animation-delay:${d}s" d="M${x} ${y - 9}Q${x} ${y} ${x + 9} ${y}Q${x} ${y} ${x} ${y + 9}Q${x} ${y} ${x - 9} ${y}Q${x} ${y} ${x} ${y - 9}Z" fill="#fff"/>`).join("");
+  const GLOW = ["#ff2a45", "#dfe8ff", "#9b7bff", "#ff7a18", "#19c98a", "#ffd45a", "#5ed6ff", "#ff1a1a", "#2f8bff", "#b266ff", "#ffc400"];
+  const frameSvg = (i) => `<svg class="orn" style="--glow:${GLOW[i]}" viewBox="0 0 160 160" aria-hidden="true">${FRAME_LIST[i][2]()}${STAR}</svg>`;
   const myLevel = () => Math.max(cloudLv, 1 + S.totalWatched());
   const frameOpen = (i) => Auth.isDev() || (!!FRAME_LIST[i] && myLevel() >= FRAME_LIST[i][1]);
-  const avatarHtml = (p, cls = "") => { const i = frameOpen(p.frame || 0) ? p.frame || 0 : 0; return `<span class="avatar frm ${cls}">${p.avatar ? `<img src="${R.esc(p.avatar)}" alt="">` : `<i class="ini">${R.esc([...shownName(p)][0].toUpperCase())}</i>`}<svg class="orn" viewBox="0 0 160 160" aria-hidden="true">${FRAME_LIST[i][2]()}</svg></span>`; };
+  const avatarHtml = (p, cls = "") => { const i = frameOpen(p.frame || 0) ? p.frame || 0 : 0; return `<span class="avatar frm ${cls}">${p.avatar ? `<img src="${R.esc(p.avatar)}" alt="">` : `<i class="ini">${R.esc([...shownName(p)][0].toUpperCase())}</i>`}${frameSvg(i)}</span>`; };
   const bannerCss = (p) => `background-image:url('${(p.banner || "img/banner-default.jpg").replace(/'/g, "%27")}')`;
 
   const preset = (a, b) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="900" height="400" fill="url(#g)"/><circle cx="700" cy="120" r="190" fill="#f00122" opacity=".18"/><path d="M0 400L420 130 520 400zM300 400L690 190 900 400z" fill="#000" opacity=".45"/></svg>`);
@@ -1082,20 +1110,26 @@
   let cloudLv = 1;
   async function syncLevel() {
     if (!Auth.user()) return;
-    try { cloudLv = (await Auth.call("progress", { episodes: S.history().map((h) => h.episodeSlug).reverse() })).level; } catch (_) {}
+    try { cloudLv = (await Auth.call("progress", { episodes: S.history().map((h) => h.episodeSlug).reverse(), frame: S.profile().frame || 0 })).level; } catch (_) {}
   }
+  let lbPeriod = "d";
   async function viewLeaderboard() {
-    const my = nav;
-    const head = R.pageHead("Leaderboard Top 10");
-    app.innerHTML = head + R.loading("Memuatkan ranking…");
+    const my = nav, period = lbPeriod;
+    const head = R.pageHead("Leaderboard XP") + `<div class="cat-tabs lb-tabs">${[["d", "Harian"], ["w", "Mingguan"], ["m", "Bulanan"]].map(([k, l]) => `<button type="button" data-p="${k}" class="${k === period ? "on" : ""}">${l}</button>`).join("")}</div>`;
+    const show = (body) => {
+      app.innerHTML = head + body;
+      app.querySelectorAll(".lb-tabs button").forEach((x) => x.addEventListener("click", () => { lbPeriod = x.dataset.p; nav++; viewLeaderboard(); }));
+    };
+    show(R.loading("Memuatkan ranking…"));
     await syncLevel();
     let top;
-    try { top = (await Auth.call("leaderboard")).top || []; }
-    catch (e) { if (my === nav) app.innerHTML = head + R.error(e.message); return; }
+    try { top = (await Auth.call("leaderboard?period=" + period)).top || []; }
+    catch (e) { if (my === nav) show(R.error(e.message)); return; }
     if (my !== nav) return;
-    const pod = [1, 0, 2].filter((i) => top[i]).map((i) => `<div class="lb-p p${i + 1}"><b>#${i + 1}</b><span>${R.esc(top[i].name)}</span><small>Lv. ${top[i].level}</small></div>`).join("");
-    const rest = top.slice(3).map((u, i) => `<li style="animation-delay:${i * 70}ms"><b>#${i + 4}</b><span>${R.esc(u.name)}</span><small>Lv. ${u.level}</small></li>`).join("");
-    app.innerHTML = head + `<section class="lb">${top.length ? `<div class="lb-pod">${pod}</div><ol>${rest}</ol>` : `<p class="muted">Belum ada peserta.</p>`}</section>`;
+    const xp = (u) => Number(u.xp || 0).toLocaleString("id-ID") + " XP";
+    const pod = [1, 0, 2].map((i) => { const u = top[i]; return `<div class="pod p${i + 1}">${u ? `<span class="avatar frm"><i class="ini">${R.esc([...u.name][0].toUpperCase())}</i>${frameSvg(FRAME_LIST[u.frame] ? u.frame : 0)}</span><span class="pod-n">${R.esc(u.name)}</span><small>${xp(u)}</small>` : `<small>Kosong</small>`}<b>#${i + 1}</b></div>`; }).join("");
+    const rest = top.slice(3).map((u, i) => `<li><b>#${i + 4}</b><span>${R.esc(u.name)}<small>Lv. ${u.level}</small></span><em>${xp(u)}</em></li>`).join("");
+    show(`<div class="pod-row">${pod}</div><ol class="lb-list">${rest}</ol>${top.length ? "" : `<p class="muted">Belum ada XP untuk tempoh ini. Tonton satu episod untuk mula.</p>`}`);
   }
   const levelBadge = () => {
     if (Auth.isDev()) return `<span class="lv lv-dev">Lv. MAX</span>${DEV_BADGE}`;
@@ -1216,7 +1250,7 @@
           : `<label class="pe-name"><small>Nama</small><input id="peName" maxlength="24" value="${R.esc(draft.name)}" autocomplete="off"></label>`}
         <label class="pe-name"><small>Bio ringkas</small><input id="peBio" maxlength="100" value="${R.esc(draft.bio || "")}"></label>
         <h3 class="pe-h">Pilih Bingkai Avatar</h3>
-        <div class="frames" id="peFrames">${FRAME_LIST.map(([name, req], i) => { const open = frameOpen(i), lock = req === Infinity ? "Developer" : "Lv. " + req; return `<button type="button" class="${(draft.frame || 0) === i ? "on" : ""}${open ? "" : " locked"}" data-f="${i}" aria-label="${name}${open ? "" : ", terkunci: " + lock}">${avatarHtml({ ...draft, frame: i }).replace(/<svg[\s\S]*<\/svg>/, () => `<svg class="orn" viewBox="0 0 160 160" aria-hidden="true">${FRAME_LIST[i][2]()}</svg>`)}<b>${name}</b><small>${open ? (Auth.isDev() ? "Terbuka" : lock) : "🔒 " + lock}</small></button>`; }).join("")}</div>
+        <div class="frames" id="peFrames">${FRAME_LIST.map(([name, req], i) => { const open = frameOpen(i), lock = req === Infinity ? "Developer" : "Lv. " + req; return `<button type="button" class="${(draft.frame || 0) === i ? "on" : ""}${open ? "" : " locked"}" data-f="${i}" aria-label="${name}${open ? "" : ", terkunci: " + lock}">${avatarHtml({ ...draft, frame: i }).replace(/<svg[\s\S]*<\/svg>/, () => frameSvg(i))}<b>${name}</b><small>${open ? (Auth.isDev() ? "Terbuka" : lock) : "🔒 " + lock}</small></button>`; }).join("")}</div>
         <button class="btn btn-red wide" id="peSave">Simpan Perubahan</button>
       </div>`;
     const redraw = () => {
@@ -1236,6 +1270,7 @@
     document.getElementById("peBnBtn").addEventListener("click", () => bannerPicker((v) => { draft.banner = v; redraw(); }));
     document.getElementById("peFrames").addEventListener("click", (e) => { const b = e.target.closest("button[data-f]"); if (!b) return; if (!frameOpen(+b.dataset.f)) return toast(FRAME_LIST[+b.dataset.f][1] === Infinity ? "Khas untuk Developer" : "Capai Lv. " + FRAME_LIST[+b.dataset.f][1] + " untuk buka bingkai ini"); draft.frame = +b.dataset.f; redraw(); });
     document.getElementById("peSave").addEventListener("click", async () => {
+      setTimeout(syncLevel, 800); // v58: hantar bingkai pilihan ke server
       draft.name = Auth.user() ? "" : document.getElementById("peName").value.trim().slice(0, 24) || "Tetamu";
       draft.bio = document.getElementById("peBio").value.trim();
       const d = document.getElementById("peDisplay");
@@ -1292,6 +1327,7 @@
   function view404() { setTab(""); mode(""); app.innerHTML = R.pageHead("Oops") + R.empty("Halaman tidak ditemukan."); }
 
   // ---------- router ----------
+  const parts0 = (h) => h.split("?")[0].split("/").filter(Boolean)[0];
   function route() {
     const hash = location.hash.replace(/^#/, "") || "/";
     const [path, q] = hash.split("?");
@@ -1301,6 +1337,7 @@
     clearInterval(heroTimer);
     const openSheet = document.getElementById("sheet"); if (openSheet) openSheet.remove();
     if (msgHandler) { window.removeEventListener("message", msgHandler); msgHandler = null; }
+    if (parts0(hash) === "watch") closeMini(); else floatPlayer();
     killPlayer();
     window.scrollTo(0, 0);
 
@@ -1343,6 +1380,6 @@
     let seen = false;
     try { seen = sessionStorage.getItem("dr:splash") === "1"; sessionStorage.setItem("dr:splash", "1"); } catch (_) {}
     if (seen) { splash.remove(); return; }
-    setTimeout(() => { splash.classList.add("hide"); setTimeout(() => splash.remove(), 350); }, 1500);
+    setTimeout(() => { splash.classList.add("hide"); setTimeout(() => splash.remove(), 350); }, 2400);
   });
 })();

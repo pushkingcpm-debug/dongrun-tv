@@ -136,27 +136,35 @@ const DongRunRender = (() => {
   function epTag(item) {
     const n = epNum(item.latestEpisode) || epNum(item.episodeCount);
     if (n) return `<span class="ep-pill">Ep ${n}</span>`;
-    return `<span class="ep-pill">${/movie|film/i.test((item.type || "") + " " + (item.format || "")) ? "Movie" : "Ep —"}</span>`;
+    return /movie|film/i.test((item.type || "") + " " + (item.format || "")) ? `<span class="ep-pill">Movie</span>` : `<span class="ep-pill unk">Ep —</span>`;
   }
   // isi status/episod yang belum diketahui: hanya kad yang kelihatan, satu demi satu (mesra had sumber), maks 40 per sesi
   const queue = [];
-  let filling = false, budget = 40, io = null;
-  async function pump() {
-    if (filling) return;
-    filling = true;
+  let filling = false, budget = 80, io = null;
+  async function worker() {
     while (queue.length && budget > 0) {
       const el = queue.shift();
       if (!el.isConnected) continue;
       budget--;
       try {
         const d = await DongRunAPI.detail(el.dataset.fill);
-        const k = statusKind(d.status), st = el.querySelector(".st"), ep = el.querySelector(".ep-pill");
-        if (k && st) { st.className = "st st-" + k; st.textContent = k.toUpperCase(); }
-        const nums = (d.episodes || []).map((e) => parseFloat(epNum(e.episode))).filter(Number.isFinite);
-        if (nums.length && ep) ep.textContent = "Ep " + Math.max(...nums);
+        const k = statusKind(d.status), eps = d.episodes || [];
+        const nums = eps.map((e) => parseFloat(epNum(e.episode))).filter(Number.isFinite);
+        const n = nums.length ? Math.max(...nums) : eps.length;
+        document.querySelectorAll("a[data-fill]").forEach((a) => { // judul sama di beberapa rel
+          if (a.dataset.fill !== el.dataset.fill) return;
+          const st = a.querySelector(".st"), ep = a.querySelector(".ep-pill");
+          if (k && st) { st.className = "st st-" + k; st.textContent = k.toUpperCase(); }
+          if (n && ep) { ep.textContent = "Ep " + n; ep.classList.remove("unk"); }
+        });
       } catch (e) { if (e && e.blocked) budget = 0; }
-      await new Promise((r) => setTimeout(r, 1500));
+      await new Promise((r) => setTimeout(r, 700));
     }
+  }
+  async function pump() { // v57: dua serentak
+    if (filling) return;
+    filling = true;
+    await Promise.all([worker(), worker()]);
     filling = false;
   }
   function fillMissing(root) {
@@ -164,7 +172,7 @@ const DongRunRender = (() => {
     io = io || new IntersectionObserver((es) => {
       es.forEach((x) => { if (x.isIntersecting) { io.unobserve(x.target); queue.push(x.target); } });
       pump();
-    });
+    }, { rootMargin: "300px" });
     root.querySelectorAll("a[data-fill]:not([data-seen])").forEach((a) => {
       a.dataset.seen = "1";
       if (a.querySelector(".st-unknown") || a.querySelector(".ep-pill").textContent === "Ep —") io.observe(a);

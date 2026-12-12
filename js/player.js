@@ -148,7 +148,7 @@ const DongRunPlayer = (() => {
         <div class="pl-title"><b>${esc(o.title)}</b>${o.episode !== "" && o.episode != null ? `<span>Episode ${esc(o.episode)}</span>` : ""}</div>
         <div class="pl-tr">
           <button class="pl-ic pl-lockbtn" aria-label="Kunci layar">${IC.lock}</button>
-          <button class="pl-ic pl-fitbtn" aria-label="Fit / Zoom">${IC.fit}</button>
+          <button class="pl-chip pl-fitbtn" aria-label="Penuhkan skrin">Fill</button>
         </div>
       </div>
       <div class="pl-side pl-left" data-k="b">
@@ -162,20 +162,17 @@ const DongRunPlayer = (() => {
       <div class="pl-flash"></div>
       <div class="pl-spin"></div>
       <div class="pl-bot pl-grp">
-        <div class="pl-seekrow">
-          <span class="pl-cur">00:00</span>
-          <div class="pl-seek"><div class="pl-track"><b class="pl-buf"></b><b class="pl-fill"></b><em class="pl-knob"></em></div></div>
-          <span class="pl-dur">00:00</span>
-        </div>
+        <div class="pl-seek"><div class="pl-track"><b class="pl-buf"></b><b class="pl-fill"></b><em class="pl-knob"></em></div></div>
         <div class="pl-row">
           <div class="pl-ctl">
             <button class="pl-ic pl-play" aria-label="Putar / Jeda">${IC.play}</button>
-            <button class="pl-ic pl-prev" aria-label="Episode sebelumnya">${IC.prev}</button>
             <button class="pl-ic pl-b10" aria-label="Mundur 10 detik">${IC.back10}</button>
             <button class="pl-ic pl-f10" aria-label="Maju 10 detik">${IC.fwd10}</button>
-            <button class="pl-ic pl-next" aria-label="Episode berikutnya">${IC.next}</button>
+            <span class="pl-time"><span class="pl-cur">00:00</span> / <span class="pl-dur">00:00</span></span>
           </div>
           <div class="pl-opts">
+            <button class="pl-ic pl-prev" aria-label="Episode sebelumnya">${IC.prev}</button>
+            <button class="pl-ic pl-next" aria-label="Episode berikutnya">${IC.next}</button>
             <div class="pl-qwrap"><button class="pl-chip pl-q">Auto</button><div class="pl-menu" hidden></div></div>
             <button class="pl-chip pl-spd" aria-label="Kecepatan">1x</button>
             <button class="pl-ic pl-fsbtn" aria-label="Layar penuh">${IC.fsIn}</button>
@@ -394,9 +391,7 @@ const DongRunPlayer = (() => {
     v.addEventListener("resize", updateQ);
 
     // ---------- fit / zoom ----------
-    const FITS = [["contain", "Fit"], ["cover", "Zoom"], ["fill", "Regang"]];
-    let fi = 0;
-    $(".pl-fitbtn").onclick = () => { fi = (fi + 1) % FITS.length; v.style.objectFit = FITS[fi][0]; toast(FITS[fi][1]); showUI(); };
+    $(".pl-fitbtn").onclick = () => { const on = v.style.objectFit !== "cover"; v.style.objectFit = on ? "cover" : "contain"; $(".pl-fitbtn").classList.toggle("on", on); toast(on ? "Fill" : "Fit"); showUI(); };
 
     // ---------- layar penuh WAJIB melintang ----------
     // 1) Fullscreen API + screen.orientation.lock("landscape")  (Android / desktop)
@@ -476,6 +471,8 @@ const DongRunPlayer = (() => {
 
     return {
       art,
+      host,
+      isFs,
       toggleFs,
       destroy() {
         dead = true;
