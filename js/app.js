@@ -974,7 +974,6 @@
   const LANGS = [{ v: "ms", l: "Bahasa Melayu" }, { v: "id", l: "Bahasa Indonesia" }];
   const THEMES = [{ v: "dark", l: "Gelap" }, { v: "amoled", l: "Hitam AMOLED" }];
   const labelOf = (arr, v) => (arr.find((x) => x.v === v) || arr[0]).l;
-  const FRAMES = 5;
 
   // Minit tontonan: hitung saat video diputar; pemutar iframe dihitung selama halaman nonton terbuka
   setInterval(() => {
@@ -1016,7 +1015,22 @@
     });
   }
   const shownName = (p) => (Auth.user() ? p.display || (Auth.isDev() ? "DONGRUNMU" : Auth.user().name) : p.name || "Tetamu");
-  const avatarHtml = (p, cls = "") => `<span class="avatar f${(p.frame || 0) % FRAMES} ${cls}">${p.avatar ? `<img src="${R.esc(p.avatar)}" alt="">` : `<i class="ini">${R.esc([...shownName(p)][0].toUpperCase())}</i>`}</span>`;
+  // v56: bingkai berornamen (SVG + animasi CSS), dibuka ikut Level; Developer buka semua
+  const P = (d, fill, x = "") => `<path d="${d}" fill="${fill}" ${x}/>`;
+  const ORB = (r, c, x) => `<circle cx="80" cy="80" r="${r}" fill="none" stroke="${c}" ${x}/>`;
+  const mirror = (g, cls) => `<g class="${cls}">${g}</g><g transform="matrix(-1 0 0 1 160 0)"><g class="${cls}">${g}</g></g>`;
+  const around = (n, g) => Array.from({ length: n }, (_, i) => `<g transform="rotate(${(360 / n) * i} 80 80)">${g}</g>`).join("");
+  const FRAME_LIST = [
+    ["Asas", 1, () => `<g class="fx-spin">${ORB(55, "#ff2a45", 'stroke-width="4" stroke-dasharray="60 27"')}</g>`],
+    ["Bilah Perak", 10, () => `<g class="fx-spin">${around(6, P("M80 6L88 27 80 36 76 26Z", "#eef3fa") + P("M80 6L76 26 80 36 70 29Z", "#8593a8"))}</g>${ORB(55, "#c9d3e3", 'stroke-width="4"')}`],
+    ["Lingkaran Rune", 50, () => `<g class="fx-spin">${ORB(66, "#8d6bff", 'stroke-width="1.5"')}${around(8, P("M80 8L85 14 80 20 75 14ZM80 11V23M76 20L84 23", "#1b1140", 'stroke="#c7b5ff" stroke-width="1.5"'))}</g><g class="fx-rev">${ORB(58, "#5ee7ff", 'stroke-width="3" stroke-dasharray="3 9 14 9"')}</g>`],
+    ["Sayap Api", 100, () => mirror(P("M32 112C6 100 0 70 6 30 12 48 18 52 25 54 18 40 20 26 27 14 28 34 36 42 42 46 27 66 24 90 32 112Z", "#ff3d14") + P("M31 102C15 88 13 72 14 52 21 66 26 68 31 68 27 80 27 90 31 102Z", "#ffc21f"), "fx-flap") + ORB(55, "#ff7a18", 'stroke-width="4"')],
+    ["Tanduk Naga", 500, () => mirror(P("M42 42C16 38 8 20 15 3 20 19 34 22 56 29Z", "#19c98a", 'stroke="#c8ffe8" stroke-width="1.5"') + P("M29 66L9 61 26 80ZM27 92L8 98 31 107Z", "#0c8f63"), "fx-breathe") + ORB(55, "#19c98a", 'stroke-width="5" stroke-dasharray="11 3"') + P("M70 134L80 154 90 134 80 140Z", "#19c98a")],
+    ["Mahkota Developer", Infinity, () => `<g class="fx-spin">${around(12, P("M80 9L83 21 80 27 77 21Z", "#ffd45a"))}</g>${mirror(P("M29 100C10 92 5 72 9 54 17 68 24 71 30 73 25 82 25 90 29 100Z", "#d80f2a", 'stroke="#ffd45a" stroke-width="2"'), "fx-flap")}${ORB(56, "#ffd45a", 'stroke-width="5"')}${ORB(61, "#d80f2a", 'stroke-width="3"')}<g class="fx-float">${P("M52 30L49 3 66 16 80 0 94 16 111 3 108 30Q80 20 52 30Z", "#ffd45a", 'stroke="#8a5a00" stroke-width="2"')}${P("M80 10L86 18 80 25 74 18Z", "#e3102e")}</g>`],
+  ];
+  const myLevel = () => Math.max(cloudLv, 1 + S.totalWatched());
+  const frameOpen = (i) => Auth.isDev() || (!!FRAME_LIST[i] && myLevel() >= FRAME_LIST[i][1]);
+  const avatarHtml = (p, cls = "") => { const i = frameOpen(p.frame || 0) ? p.frame || 0 : 0; return `<span class="avatar frm ${cls}">${p.avatar ? `<img src="${R.esc(p.avatar)}" alt="">` : `<i class="ini">${R.esc([...shownName(p)][0].toUpperCase())}</i>`}<svg class="orn" viewBox="0 0 160 160" aria-hidden="true">${FRAME_LIST[i][2]()}</svg></span>`; };
   const bannerCss = (p) => `background-image:url('${(p.banner || "img/banner-default.jpg").replace(/'/g, "%27")}')`;
 
   const preset = (a, b) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="900" height="400" fill="url(#g)"/><circle cx="700" cy="120" r="190" fill="#f00122" opacity=".18"/><path d="M0 400L420 130 520 400zM300 400L690 190 900 400z" fill="#000" opacity=".45"/></svg>`);
@@ -1070,15 +1084,18 @@
     if (!Auth.user()) return;
     try { cloudLv = (await Auth.call("progress", { episodes: S.history().map((h) => h.episodeSlug).reverse() })).level; } catch (_) {}
   }
-  async function leaderboard() {
+  async function viewLeaderboard() {
+    const my = nav;
+    const head = R.pageHead("Leaderboard Top 10");
+    app.innerHTML = head + R.loading("Memuatkan ranking…");
     await syncLevel();
-    if (Auth.user() && !Auth.isDev()) { const b = app.querySelector(".badges .lv"); if (b) b.outerHTML = levelBadge(); }
     let top;
-    try { top = (await Auth.call("leaderboard")).top; } catch (_) { return; }
-    if (!/^#\/profile$/.test(location.hash) || app.querySelector(".lb")) return;
+    try { top = (await Auth.call("leaderboard")).top || []; }
+    catch (e) { if (my === nav) app.innerHTML = head + R.error(e.message); return; }
+    if (my !== nav) return;
     const pod = [1, 0, 2].filter((i) => top[i]).map((i) => `<div class="lb-p p${i + 1}"><b>#${i + 1}</b><span>${R.esc(top[i].name)}</span><small>Lv. ${top[i].level}</small></div>`).join("");
     const rest = top.slice(3).map((u, i) => `<li style="animation-delay:${i * 70}ms"><b>#${i + 4}</b><span>${R.esc(u.name)}</span><small>Lv. ${u.level}</small></li>`).join("");
-    const slot = document.getElementById("lbSlot"); if (slot) slot.insertAdjacentHTML("beforeend", `<section class="lb"><h2>Leaderboard Top 10</h2>${top.length ? `<div class="lb-pod">${pod}</div><ol>${rest}</ol>` : `<p class="muted">Belum ada peserta.</p>`}</section>`);
+    app.innerHTML = head + `<section class="lb">${top.length ? `<div class="lb-pod">${pod}</div><ol>${rest}</ol>` : `<p class="muted">Belum ada peserta.</p>`}</section>`;
   }
   const levelBadge = () => {
     if (Auth.isDev()) return `<span class="lv lv-dev">Lv. MAX</span>${DEV_BADGE}`;
@@ -1091,6 +1108,7 @@
     setTab("profile"); mode("");
     const sub = params.get("p");
     if (sub === "edit") return viewProfileEdit();
+    if (sub === "leaderboard") return viewLeaderboard();
     if (sub === "settings") return viewSettings();
     if (sub === "login") return viewAuth(params.get("m") === "reg");
     if (sub === "download") { app.innerHTML = `${R.pageHead("Download")}${R.empty("Belum ada unduhan. Tautan unduh tersedia di tab Info pada halaman nonton, jika sumber menyediakannya.")}`; return; }
@@ -1119,7 +1137,7 @@
         ${Auth.user() ? "" : `<a class="btn btn-red prof-login" href="#/profile?p=login">Masuk / Daftar</a>`}
         <div class="stats"><div><b>${S.totalWatched()}</b><small>Total Tontonan</small></div><div><b>${S.watchMinutes()}</b><small>Minit Tontonan</small></div><div><b>${S.watchlist().length}</b><small>Dalam Watchlist</small></div></div>
       </section>
-      <div id="lbSlot"></div>
+      <a class="lb-card" href="#/profile?p=leaderboard"><span aria-hidden="true">🏆</span><b>Leaderboard</b><small>Top 10 penonton</small></a>
       <div class="menu grid">${menu.map(([t, h, ic, act, val]) => `<a href="${h || "#/profile"}" data-act="${act || ""}"><svg viewBox="0 0 24 24">${ic}</svg><span>${t}</span></a>`).join("")}</div>`;
     document.getElementById("bnBtn").addEventListener("click", () => bannerPicker((v) => { S.setProfile({ ...S.profile(), banner: v }); viewProfile(params); }));
     app.querySelectorAll(".menu a").forEach((a) => a.addEventListener("click", (e) => {
@@ -1130,7 +1148,7 @@
       if (act === "theme") sheet("Tema Aplikasi", THEMES, st.theme, (v) => { S.setSetting("theme", v); applyTheme(); viewProfile(params); });
       if (act === "logout" && confirm("Keluar dari akun? (watchlist & riwayat di perangkat ini tetap tersimpan)")) { Auth.logout(); toast("Berhasil keluar"); viewProfile(new URLSearchParams()); }
     }));
-    leaderboard();
+    syncLevel().then(() => { if (Auth.user() && !Auth.isDev()) { const el = app.querySelector(".badges .lv"); if (el) el.outerHTML = levelBadge(); const av = app.querySelector(".prof-av"); if (av) av.innerHTML = avatarHtml(S.profile()); } });
     done();
   }
   const GEAR = `<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.6-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/>`;
@@ -1139,9 +1157,18 @@
   function viewAuth(reg) {
     setTab("profile"); mode("");
     if (Auth.user()) { location.hash = "#/profile"; return; }
+    // latar kolaj: poster daripada senarai terkini; sementara/gagal → gradien gelap
+    const posters = Promise.all([safe(API.list("latest", 1)), safe(API.list("anime", 1))]).then(([d, a]) => [...(d || []), ...(a || [])].filter((x) => x.image).slice(0, 18));
+    const fillCollage = () => posters.then((list) => {
+      const bg = document.getElementById("authBg");
+      if (!bg || !list.length || bg.childElementCount) return;
+      bg.innerHTML = Array.from({ length: 18 }, (_, i) => `<div>${R.pic(list[i % list.length])}</div>`).join("");
+      R.hydrate(bg);
+    });
     const draw = () => {
-      app.innerHTML = `${R.pageHead(reg ? "Daftar Akun" : "Masuk")}
+      app.innerHTML = `<div class="auth-bg" id="authBg" aria-hidden="true"></div>${R.pageHead(reg ? "Daftar Akun" : "Masuk")}
         <div class="auth">
+          <img class="auth-logo" src="img/logo.png" alt="DongRun">
           <div class="auth-tabs"><button type="button" data-m="login" class="${reg ? "" : "on"}">Masuk</button><button type="button" data-m="reg" class="${reg ? "on" : ""}">Daftar</button></div>
           <form id="authForm" novalidate>
             <label class="pe-name"><small>Username</small><input id="auU" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
@@ -1154,6 +1181,7 @@
           <a class="btn btn-ghost wide" href="#/profile">Lanjut sebagai tetamu</a>
         </div>`;
       app.querySelectorAll(".auth-tabs button").forEach((b) => b.addEventListener("click", () => { reg = b.dataset.m === "reg"; draw(); }));
+      fillCollage();
       const err = document.getElementById("auErr"), go = document.getElementById("auGo");
       const show = (m) => { err.textContent = m; err.hidden = !m; };
       document.getElementById("authForm").addEventListener("submit", async (e) => {
@@ -1173,7 +1201,8 @@
     draw();
   }
 
-  function viewProfileEdit() {
+  function viewProfileEdit(synced) {
+    if (!synced && Auth.user() && !Auth.isDev()) { const my = nav; syncLevel().then(() => { if (my === nav) viewProfileEdit(true); }); }
     const draft = { ...S.profile() };
     app.innerHTML = `
       <div class="pe">
@@ -1187,13 +1216,13 @@
           : `<label class="pe-name"><small>Nama</small><input id="peName" maxlength="24" value="${R.esc(draft.name)}" autocomplete="off"></label>`}
         <label class="pe-name"><small>Bio ringkas</small><input id="peBio" maxlength="100" value="${R.esc(draft.bio || "")}"></label>
         <h3 class="pe-h">Pilih Bingkai Avatar</h3>
-        <div class="frames" id="peFrames">${Array.from({ length: FRAMES }, (_, i) => `<button class="${(draft.frame || 0) === i ? "on" : ""}" data-f="${i}" aria-label="Bingkai ${i + 1}">${avatarHtml({ ...draft, frame: i })}</button>`).join("")}</div>
+        <div class="frames" id="peFrames">${FRAME_LIST.map(([name, req], i) => { const open = frameOpen(i), lock = req === Infinity ? "Developer" : "Lv. " + req; return `<button type="button" class="${(draft.frame || 0) === i ? "on" : ""}${open ? "" : " locked"}" data-f="${i}" aria-label="${name}${open ? "" : ", terkunci: " + lock}">${avatarHtml({ ...draft, frame: i }).replace(/<svg[\s\S]*<\/svg>/, () => `<svg class="orn" viewBox="0 0 160 160" aria-hidden="true">${FRAME_LIST[i][2]()}</svg>`)}<b>${name}</b><small>${open ? (Auth.isDev() ? "Terbuka" : lock) : "🔒 " + lock}</small></button>`; }).join("")}</div>
         <button class="btn btn-red wide" id="peSave">Simpan Perubahan</button>
       </div>`;
     const redraw = () => {
       document.getElementById("peAv").innerHTML = avatarHtml(draft);
       document.getElementById("peBanner").setAttribute("style", bannerCss(draft));
-      document.querySelectorAll("#peFrames button").forEach((b) => { b.innerHTML = avatarHtml({ ...draft, frame: +b.dataset.f }); b.classList.toggle("on", (draft.frame || 0) === +b.dataset.f); });
+      document.querySelectorAll("#peFrames button").forEach((b) => { b.classList.toggle("on", (draft.frame || 0) === +b.dataset.f); });
     };
     const pickFile = (btnIds, inId, w, h, key) => {
       btnIds.forEach((id) => document.getElementById(id).addEventListener("click", () => document.getElementById(inId).click()));
@@ -1205,7 +1234,7 @@
     };
     pickFile(["peAvBtn", "peCam"], "peAvIn", 256, 256, "avatar");
     document.getElementById("peBnBtn").addEventListener("click", () => bannerPicker((v) => { draft.banner = v; redraw(); }));
-    document.getElementById("peFrames").addEventListener("click", (e) => { const b = e.target.closest("button[data-f]"); if (b) { draft.frame = +b.dataset.f; redraw(); } });
+    document.getElementById("peFrames").addEventListener("click", (e) => { const b = e.target.closest("button[data-f]"); if (!b) return; if (!frameOpen(+b.dataset.f)) return toast(FRAME_LIST[+b.dataset.f][1] === Infinity ? "Khas untuk Developer" : "Capai Lv. " + FRAME_LIST[+b.dataset.f][1] + " untuk buka bingkai ini"); draft.frame = +b.dataset.f; redraw(); });
     document.getElementById("peSave").addEventListener("click", async () => {
       draft.name = Auth.user() ? "" : document.getElementById("peName").value.trim().slice(0, 24) || "Tetamu";
       draft.bio = document.getElementById("peBio").value.trim();

@@ -74,6 +74,15 @@ const DongRunAPI = (() => {
 
   // satu permintaan JSON: cuba origin pilihan dulu; TypeError (CORS/rangkaian) atau bukan JSON → origin berikutnya; 429/5xx → ulang
   const inflight = new Map();
+  // v56: maks 3 permintaan serentak (Home minta banyak senarai sekali gus); masa tunggu bermula selepas dapat giliran
+  let netActive = 0; const netQueue = [];
+  const limitedFetch = async (url, ms) => {
+    if (netActive >= 3) await new Promise((ok) => netQueue.push(ok)); else netActive++;
+    try {
+      const r = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(ms), referrerPolicy: "no-referrer" }); // hanya header "aman-CORS" → tanpa preflight
+      return new Response(await r.text(), { status: r.status, headers: r.headers });
+    } finally { const next = netQueue.shift(); if (next) next(); else netActive--; }
+  };
   function getJson(src, path, opt = {}) {
     const key = src + path;
     const hit = cache.get(key);
@@ -82,7 +91,7 @@ const DongRunAPI = (() => {
     const p = (async () => {
       // v52: retry senyap. Pusingan 1 cuba semua laluan; kalau gagal sementara (lambat / 5xx / rangkaian), tunggu lalu ulang
       // dengan had masa lebih panjang. 403 / 429 / 503 TIDAK diulang (boleh buat IP pengguna kena block).
-      const rounds = opt.tries === 1 ? 1 : 3, base = opt.timeout || 9000;
+      const rounds = opt.tries === 1 ? 1 : 2, base = opt.timeout || 22000; // v56: lebih panjang daripada had proxy (20s)
       const order = ORIGINS.map((_, i) => i).sort((a, b) => (a === originIdx ? -1 : b === originIdx ? 1 : a - b));
       const skip = new Set();
       let lastErr, blocked = false;
@@ -92,7 +101,7 @@ const DongRunAPI = (() => {
           if (skip.has(oi)) continue;
           const url = ORIGINS[oi] + ROOT[src] + path;
           try {
-            const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(base + round * 4000), referrerPolicy: "no-referrer" }); // hanya header "aman-CORS" → tanpa preflight
+            const res = await limitedFetch(url, base + round * 4000);
             if ([403, 429, 503].includes(res.status)) { skip.add(oi); blocked = true; const e = new Error(`API sibuk/diblokir (${res.status}) ${path}`); e.blocked = true; throw e; }
             if (res.status === 404) {
               skip.add(oi);

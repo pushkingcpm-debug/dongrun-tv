@@ -6,14 +6,14 @@
     },
     {
       "source": "/sanka/:path*",
-      "destination": "/api/sanka/:path*"
+      "destination": "/api/sanka?__p=:path*"
     }
   ],
   "functions": {
     "api/dl.js": {
       "maxDuration": 60
     },
-    "api/sanka/[...path].js": {
+    "api/sanka.js": {
       "maxDuration": 30
     },
     "api/stream.js": {

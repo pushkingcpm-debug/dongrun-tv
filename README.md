@@ -1,3 +1,9 @@
+## v56
+- `api/sanka/[...path].js` → `api/sanka.js`; `vercel.json` menghantar laluan melalui `?__p=`.
+- Had masa proxy 20s, klien 22s, maks 3 permintaan serentak.
+- Leaderboard di `#/profile?p=leaderboard`; pil Home di bawah header; skrin log masuk baharu.
+- Jika upload secara manual, pastikan folder lama `api/sanka/` dipadam.
+
 # DongRun
 
 ## Perubahan v54 — proxy header penuh, episod lengkap, pemain gaya Bilibili/Netflix
