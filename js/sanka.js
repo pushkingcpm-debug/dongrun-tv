@@ -137,20 +137,62 @@
     const sl = pick(e, A.epSlug), ti = pick(e, ["title", "name", "judul"]);
     return !!(sl || pick(e, A.epNum)) && (/episode|eps?[-_ ]?\d/i.test(sl + " " + ti) || !!pick(e, A.epNum));
   };
+  // v54: gabung SEMUA senarai episod dalam respons (bukan hanya satu) — sebahagian API memecah episod ke beberapa kunci / blok
+  // (mis. \"episodes\" = terbaru + \"episode_list\" = penuh, atau dipecah per musim), jadi memilih satu sahaja memotong Ep 1–74.
+  // Senarai bernama (episodes/eps/…) diterima semua; senarai hasil imbasan dalam hanya diterima kalau slug-nya sesiri dengan senarai utama.
+  const epBase = (sl) => String(sl || "").replace(/[-_]?(?:episode|eps?)[-_]?\d+.*$/i, "").replace(/[-_]+$/, "");
   function findEpisodes(d) {
-    for (const k of Object.keys(d)) if (KEY_EPS.test(k) && k !== "list") { const a = arrIn(d[k]); if (a && a.length && a.some(epLike)) return a; }
-    for (const k of Object.keys(d)) if (KEY_EPS.test(k)) { const a = arrIn(d[k]); if (a && a.length && a.some(epLike)) return a; }
-    let best = [];
+    const named = [], deep = [];
+    const pushUnique = (arr, a) => { if (a && a.length && a.some(epLike) && !arr.includes(a)) arr.push(a); };
+    for (const k of Object.keys(d)) if (KEY_EPS.test(k) && k !== "list") pushUnique(named, arrIn(d[k]));
+    for (const k of Object.keys(d)) if (KEY_EPS.test(k)) pushUnique(named, arrIn(d[k]));
     (function walk(n, depth) {
       if (n == null || typeof n !== "object" || depth > 5) return;
       if (Array.isArray(n)) {
-        if (n.length > best.length && n.filter(epLike).length >= Math.max(1, n.length * 0.6)) best = n;
+        if (n.length && n.filter(epLike).length >= Math.max(1, n.length * 0.6)) pushUnique(deep, n);
         n.forEach((x) => isObj(x) && walk(x, depth + 1));
         return;
       }
-      for (const k of Object.keys(n)) if (!/recommend|related|similar|genre|batch/i.test(k)) walk(n[k], depth + 1);
+      for (const k of Object.keys(n)) if (!/recommend|related|similar|genre|batch|latest_?eps|sidebar|popular/i.test(k)) walk(n[k], depth + 1);
     })(d, 0);
-    return best;
+    const main = named.slice().sort((a, b) => b.length - a.length)[0] || deep.slice().sort((a, b) => b.length - a.length)[0] || [];
+    if (!main.length) return [];
+    const slugOfEp = (e) => (typeof e === "string" ? lastSeg(e) : slugOf(e, A.epSlug));
+    const mainBases = new Set(main.map(slugOfEp).map(epBase).filter(Boolean));
+    const out = main.slice();
+    const take = (arr, strict) => arr.forEach((a) => {
+      if (a === main) return;
+      a.forEach((e) => { if (strict && mainBases.size && !mainBases.has(epBase(slugOfEp(e)))) return; out.push(e); });
+    });
+    take(named, false);
+    take(deep, true);
+    return out;
+  }
+  // v54: isi lubang episod. Kalau API hanya memberi sebahagian (mis. mula dari Ep 75) dan slug episod mengikut pola tetap
+  // (…-episode-75…), episod 1…max yang tiada dijana dari pola itu (ditanda synth:true). Pola tidak seragam → tidak menjana apa-apa.
+  const EP_SLUG_RE = /^(.*?(?:episode|eps?)[-_]?)(\d+)((?:[-_].*)?)$/i;
+  function fillEpisodeGaps(list, hint) {
+    list = Array.isArray(list) ? list : [];
+    const real = [];
+    const have = new Set();
+    const pat = new Map();
+    list.forEach((e) => {
+      const m = EP_SLUG_RE.exec(String(e.slug || ""));
+      const n = /^\s*\d+\s*$/.test(String(e.episode == null ? "" : e.episode)) ? parseInt(e.episode, 10) : (m ? parseInt(m[2], 10) : NaN);
+      if (Number.isFinite(n)) { have.add(n); real.push(n); }
+      if (m) { const k = m[1] + "\u0000" + m[3]; pat.set(k, (pat.get(k) || 0) + 1); }
+    });
+    if (real.length < 3 || !pat.size) return list;
+    const [bestKey, cnt] = [...pat.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (cnt < Math.max(3, Math.ceil(list.length * 0.9))) return list; // pola campur → jangan meneka
+    const [pre, suf] = bestKey.split("\u0000");
+    let max = Math.max(...real);
+    const h = parseInt(hint, 10);
+    if (Number.isFinite(h) && h > max && h <= max + 5) max = h; // jumlah rasmi sedikit lebih besar daripada episod terakhir yang ada
+    if (!(max > 0 && max <= 3000)) return list;
+    const add = [];
+    for (let n = 1; n <= max; n++) if (!have.has(n)) add.push({ slug: pre + n + suf, episode: String(n), date: "", title: "", synth: true });
+    return add.length ? add.concat(list) : list;
   }
   function normDetail(raw) {
     const d = core(raw);
@@ -289,7 +331,24 @@
   const hostOf = (u) => { try { return new URL(fixUrl(u), "https://x.invalid/").hostname.toLowerCase(); } catch (_) { return ""; } };
   const isBadEmbed = (u) => !DIRECT.test(u) && BAD_EMBED.test(hostOf(u));
   const goodHost = (u) => GOOD_HOSTS.find(([re]) => re.test(hostOf(u)));
-  const rankStream = (u) => (DIRECT.test(u) ? 0 : isBadEmbed(u) ? 9 : goodHost(u) ? 1 : 2);
+  // v54: peringkat server = tier tetap + pelajaran dari peranti ini (host yang pernah main → naik, yang berulang gagal → turun).
+  // Tier: 0 = Odcdn langsung (paling stabil di lapangan) · 10 = fail langsung lain · 20 = embed dikenal · 30 = lain-lain · 90 = menolak iframe.
+  const STAT_KEY = "dr:srvstat", STAT_TTL = 48 * 36e5;
+  const readStats = () => { try { return typeof localStorage !== "undefined" ? JSON.parse(localStorage.getItem(STAT_KEY) || "{}") || {} : {}; } catch (_) { return {}; } };
+  function noteServer(u, ok) { // dipanggil pemain / app: ok=true bila video benar-benar main, false bila gagal
+    const h = hostOf(u); if (!h || typeof localStorage === "undefined") return;
+    const st = readStats(), r = st[h] || { ok: 0, bad: 0, t: 0 };
+    if (ok) { r.ok = Math.min(r.ok + 1, 20); r.bad = 0; } else r.bad = Math.min(r.bad + 1, 20);
+    r.t = Date.now(); st[h] = r;
+    try { localStorage.setItem(STAT_KEY, JSON.stringify(st)); } catch (_) {}
+  }
+  const baseRank = (u) => (DIRECT.test(u) ? (/odcdn/i.test(hostOf(u)) ? 0 : 10) : isBadEmbed(u) ? 90 : goodHost(u) ? 20 : 30);
+  function rankStream(u) {
+    let r = baseRank(u);
+    const rec = readStats()[hostOf(u)];
+    if (rec && Date.now() - rec.t < STAT_TTL) { if (rec.bad >= 2 && rec.bad > rec.ok) r += 60; else if (rec.ok > 0 && rec.bad === 0) r -= 5; }
+    return r;
+  }
   const streamLabel = (u) => {
     if (DIRECT.test(u)) { const h = hostOf(u).replace(/^www\./, "").split(".").slice(-2, -1)[0]; return /odcdn/i.test(hostOf(u)) ? "Odcdn" : (h ? h[0].toUpperCase() + h.slice(1) : "Direct"); }
     const g = goodHost(u); if (g) return g[1];
@@ -324,6 +383,19 @@
     }
   }
 
+  // v54: cadangan terakhir — kutip pautan pemutar dari mana-mana medan (abaikan poster/download/siri berkaitan)
+  function collectLoose(node, out, depth) {
+    if (node == null || depth > 8) return;
+    if (typeof node === "string") {
+      const u = fixUrl(iframeSrc(node) || node.trim());
+      if (httpish(u) && !IMG_EXT.test(u) && (isDirect(u) || goodHost(u) || iframeSrc(node))) out.push(u);
+      return;
+    }
+    if (Array.isArray(node)) { node.forEach((x) => collectLoose(x, out, depth + 1)); return; }
+    if (typeof node !== "object") return;
+    for (const k of Object.keys(node)) { if (KEY_DL.test(k) || KEY_NOVIDEO.test(k)) continue; collectLoose(node[k], out, depth + 1); }
+  }
+
   function normWatch(raw) {
     const d = isObj(raw) && isObj(raw.data) && !pick(raw, A.title) ? { ...raw, ...raw.data } : (raw || {});
     const found = [];
@@ -334,6 +406,8 @@
     const seenX = new Set(found.map(fixStream));
     extra.map((x, i) => ({ ...x, i })).sort((a, b) => b.q - a.q || a.i - b.i)
       .filter((x) => { const u = fixStream(x.url); return u && !seenX.has(u) && seenX.add(u); }).slice(0, 3).forEach((x) => found.push(x.url));
+    // v54: tiada satu pun stream terjumpa lewat kunci bernama → imbas SEMUA teks: iframe src, pautan host pemutar dikenal, atau fail langsung
+    if (!found.length) collectLoose(d, found, 0);
     const uniq = [...new Set(found.flatMap((u) => { const d = unwrapDirect(u); return d ? [d, u] : [u]; }).map(fixStream))];
     const ordered = uniq.map((u, i) => [u, i]).sort((x, y) => rankStream(x[0]) - rankStream(y[0]) || x[1] - y[1]).map((x) => x[0]); // stabil: urutan API dipertahankan dalam peringkat sama
     const sObj = ["series", "anime", "donghua", "parent"].map((k) => d[k]).find(isObj);
@@ -366,5 +440,7 @@
     return out;
   }
 
-  return { A, findEpisodes, isDirect, isHlsUrl, unwrapDirect, rankStream, streamLabel, isBadEmbed, fixStream, isObj, pick, slugOf, digits, normItem, normList, normDetail, normEpisodes, normWatch, normSchedule, findRows, allRows, pageInfo, fixUrl, DIRECT, EN };
+  const noDup = (t) => String(t || "").replace(/^\s*(.{4,}?)(?:\s*[-–—:|]?\s*\1)+(?=$|\s|[(\[:–-])/i, "$1").trim();
+  const clean = (f) => (...a) => { const o = f(...a); if (o && o.title) o.title = noDup(o.title); return o; };
+  return { noDup, A, findEpisodes, fillEpisodeGaps, noteServer, isDirect, isHlsUrl, unwrapDirect, rankStream, streamLabel, isBadEmbed, fixStream, isObj, pick, slugOf, digits, normItem: clean(normItem), normList: (...a) => normList(...a).map((x) => ({ ...x, title: noDup(x.title) })), normDetail: clean(normDetail), normEpisodes, normWatch, normSchedule, findRows, allRows, pageInfo, fixUrl, DIRECT, EN };
 });

@@ -529,11 +529,11 @@
   }
   function episodeGrid(eps, curSlug, cls = "") {
     if (!eps.length) return R.empty("Belum ada episode yang tayang.");
-    return `<div class="ep-nums ${cls}">${eps.map((e) => `<a href="#/watch/${encodeURIComponent(e.slug)}" class="${sameEp(e, curSlug) ? "on" : ""}" title="${R.esc(e.date || "")}">${R.esc(e.episode ?? "")}</a>`).join("")}</div>`;
+    return `<div class="ep-nums ${cls}">${eps.map((e) => `<a href="#/watch/${encodeURIComponent(e.slug)}" class="${sameEp(e, curSlug) ? "on" : ""}${e.synth ? " syn" : ""}" title="${R.esc(e.synth ? "Dijana dari pola — mungkin belum tersedia di sumber" : (e.date || ""))}">${R.esc(e.episode ?? "")}</a>`).join("")}</div>`;
   }
-  // v48: komentar — penapis Top Comment / Terbaru, badge Level; akun Developer (Zamri) = emas "Lv. MAX • ✓ Developer"
+  // v55: komentar — penapis Top Comment / Terbaru; Developer = dua lencana (Lv. MAX + ✓ Developer)
   let cmtSort = "top";
-  const LV_DEV = `<span class="lv-badge dev" title="Owner / Developer DongRun">Lv. MAX • ✓ Developer</span>`;
+  const LV_DEV = `<span class="lv-badge dev">Lv. MAX</span>${DEV_BADGE}`;
   const lvBadge = (c) => (c.role === "dev" ? LV_DEV : `<span class="lv-badge">Lv. ${c.lv || 1}</span>`);
   const HEART = `<svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.3-9.4C1.5 8 3.7 4.5 7 4.5c2 0 3.4 1 5 3 1.6-2 3-3 5-3 3.3 0 5.5 3.5 4.3 7.1C19.5 16.4 12 21 12 21z"/></svg>`;
   function ago(t) {
@@ -647,12 +647,12 @@
       const withApi = (u) => (/dailymotion\.com/.test(u) && !/api=/.test(u) ? u + (u.includes("?") ? "&" : "?") + "api=postMessage" : u);
       const srvName = (i) => "DONGRUN Server " + (i + 1);
       const qOf = (u) => { const m = String(u).match(/(?:^|[^\d])(2160|1440|1080|720|480|360)p?(?:[^\d]|$)/); return m ? m[1] + "p" : ""; };
-      const srvOpts = () => servers.map((s, i) => `<option value="${i}">${srvName(i)}${qOf(s.url) ? " • " + qOf(s.url) : ""}</option>`).join("");
+      const srvOpts = () => servers.map((s, i) => `<option value="${i}">${srvName(i)}${qOf(s.url) ? " • " + qOf(s.url) : ""}${Sanka.isDirect(s.url) ? " • ArtPlayer" : ""}</option>`).join("");
       const syncSrv = () => { const sel = document.getElementById("srvSel"), l = document.getElementById("srvLbl"); if (!sel || !l) return; const i = +sel.value || 0, q = servers[i] ? qOf(servers[i].url) : ""; l.textContent = "Server " + (i + 1) + (q ? " • " + q : ""); };
 
       if (seriesSlug && sd) S.addHistory({ slug: seriesSlug, title: sd.title, image, episode: epNo, episodeSlug: epSlug });
 
-      const title = (sd && sd.title) || ep.title || "";
+      const title = Sanka.noDup((sd && sd.title) || ep.title || "");
       const synopsis = (sd && sd.synopsis) || "";
       const dlList = (ep.downloads || []).filter((d) => d && d.url);
       const ICO = {
@@ -671,7 +671,7 @@
         </div>
         <div class="w-body">
           <h1>${R.esc(title)}</h1>
-          <p class="w-ep"><b>Episode ${R.esc(epNo)}</b>${sd && sd.status ? " • " + R.esc(sd.status) : ""}</p>
+          <p class="w-ep"><b>Episode ${R.esc(epNo)}</b></p>
           ${synopsis ? `<p class="w-syn clamp" id="wSyn">${R.esc(synopsis)}</p>${synopsis.length > 110 ? `<button type="button" class="w-more" id="wSynBtn">Baca semua</button>` : ""}` : ""}
 
           <div class="w-acts">
@@ -680,6 +680,7 @@
             <button type="button" class="w-pill" id="repBtn">${ICO.flag}<span>Report</span></button>
           </div>
           <p class="muted w-hint">Video tidak jalan? Pilih server lain, atau <a class="lnk" id="openSrc" target="_blank" rel="noopener" href="${R.esc(servers[0] ? servers[0].url : "#")}" ${servers.length ? "" : "hidden"}>buka pemutar di tab baru</a>.</p>
+          ${servers.length > 1 ? `<button type="button" class="w-skip" id="skipSrv">⏭ Video blocked / tidak jalan? Coba server berikutnya</button>` : ""}
 
           <div class="w-nav3">
             ${prev ? `<a class="w-step" href="#/watch/${encodeURIComponent(prev.slug)}">${I.back}<span>Ep ${R.esc(prev.episode)}</span></a>` : `<span class="w-step off">${I.back}<span>Sebelumnya</span></span>`}
@@ -808,19 +809,39 @@
       let picked = false, curUrl = "";
       let nav2 = 0; // token supaya mount lama yang telat tidak menimpa yang baru
       if (servers.length) setSource(servers[0].url);
-      document.getElementById("srvSel").addEventListener("change", (e) => { picked = true; syncSrv(); const s = servers[+e.target.value]; if (s) setSource(s.url); });
+      // v54: belajar server mana yang jalan di peranti ini → host yang ditinggalkan <25 dtk dianggap gagal, yang dipilih manual dianggap baik
+      let srcSince = Date.now();
+      const trackSwitch = (toUrl) => { if (curUrl && curUrl !== toUrl && Date.now() - srcSince < 25000 && !DongRunPlayer.isDirect(curUrl)) Sanka.noteServer(curUrl, false); if (picked) Sanka.noteServer(toUrl, true); srcSince = Date.now(); };
+      document.getElementById("srvSel").addEventListener("change", (e) => { picked = true; syncSrv(); const s = servers[+e.target.value]; if (s) { trackSwitch(s.url); setSource(s.url); } });
+      const skipBtn = document.getElementById("skipSrv");
+      if (skipBtn) skipBtn.addEventListener("click", () => {
+        const sel = document.getElementById("srvSel"); if (!sel || !servers.length) return;
+        const i = servers.findIndex((x) => x.url === curUrl), ni = (i + 1) % servers.length;
+        picked = true; sel.value = String(ni); syncSrv(); trackSwitch(servers[ni].url); setSource(servers[ni].url);
+        toast("Pindah ke " + srvName(ni));
+      });
       document.getElementById("fsBtn").addEventListener("click", async () => {
         if (livePlayer) return livePlayer.toggleFs();
         const box = document.getElementById("player"), go = box.requestFullscreen || box.webkitRequestFullscreen;
+        const exit = document.exitFullscreen || document.webkitExitFullscreen;
+        const portrait = () => window.innerHeight > window.innerWidth;
+        if (document.fullscreenElement === box || document.webkitFullscreenElement === box) { try { await exit.call(document); } catch (_) {} box.classList.remove("fr-rot"); try { screen.orientation.unlock(); } catch (_) {} return; }
         const fake = () => { // iPhone / pelayar tanpa Fullscreen API: putar dengan CSS
-          box.classList.add("fr-fake");
+          box.classList.add("fr-fake", "fr-rot");
           const x = document.createElement("button"); x.className = "fr-x"; x.textContent = "✕";
-          x.onclick = () => { box.classList.remove("fr-fake"); x.remove(); };
+          x.onclick = () => { box.classList.remove("fr-fake", "fr-rot"); x.remove(); };
           box.appendChild(x);
         };
         if (!go) return fake();
-        try { await go.call(box); } catch (_) { return fake(); }
-        try { await screen.orientation.lock("landscape"); } catch (_) {}
+        try { await go.call(box, { navigationUI: "hide" }); } catch (_) { return fake(); }
+        let locked = false;
+        try { await screen.orientation.lock("landscape"); locked = true; } catch (_) {}
+        // kunci ditolak / layar masih portrait → putar CSS 90° supaya video tetap melintang
+        const check = () => { if (portrait() && (document.fullscreenElement === box || document.webkitFullscreenElement === box)) box.classList.add("fr-rot"); else box.classList.remove("fr-rot"); };
+        setTimeout(check, locked ? 700 : 50);
+        const onFs = () => { if (!(document.fullscreenElement === box || document.webkitFullscreenElement === box)) { box.classList.remove("fr-rot"); try { screen.orientation.unlock(); } catch (_) {} ["fullscreenchange", "webkitfullscreenchange"].forEach((n) => document.removeEventListener(n, onFs)); window.removeEventListener("resize", check); } };
+        ["fullscreenchange", "webkitfullscreenchange"].forEach((n) => document.addEventListener(n, onFs));
+        window.addEventListener("resize", check);
       });
       document.getElementById("autoNext").addEventListener("change", (e) => S.setAutoNext(e.target.checked));
 
@@ -858,7 +879,17 @@
         if (!picked && servers[0].url !== prevMain) setSource(servers[0].url);
       };
       syncSrv();
-      finalize(servers.map((x) => x.url));
+      // v55: tambah server dari sumber kembar (Anichin ↔ Donghub) tanpa melengahkan pemutar
+      finalize(servers.map((x) => x.url)).then(async () => {
+        const more = await API.extraServers(epSlug, title, epNo);
+        const sel = document.getElementById("srvSel");
+        if (my !== nav || !sel) return;
+        const fresh = [...new Set(more.map((u) => Sanka.fixStream(R.fixUrl(u))).filter(Boolean))].filter((u) => !servers.some((s) => s.url === u));
+        if (!fresh.length) return;
+        const chosen = sel.value;
+        fresh.forEach((u) => servers.push({ url: u }));
+        sel.innerHTML = srvOpts(); sel.value = chosen; syncSrv();
+      }).catch(() => {});
       done();
     } catch (e) { if (my !== nav || quietRetry(e)) return; app.innerHTML = R.pageHead("Nonton") + R.error(e.message); }
   }
@@ -984,7 +1015,8 @@
       r.readAsDataURL(file);
     });
   }
-  const avatarHtml = (p, cls = "") => `<span class="avatar f${(p.frame || 0) % FRAMES} ${cls}"><img src="${R.esc(p.avatar || "img/icon.png")}" alt="" class="${p.avatar ? "" : "def"}"></span>`;
+  const shownName = (p) => (Auth.user() ? p.display || (Auth.isDev() ? "DONGRUNMU" : Auth.user().name) : p.name || "Tetamu");
+  const avatarHtml = (p, cls = "") => `<span class="avatar f${(p.frame || 0) % FRAMES} ${cls}">${p.avatar ? `<img src="${R.esc(p.avatar)}" alt="">` : `<i class="ini">${R.esc([...shownName(p)][0].toUpperCase())}</i>`}</span>`;
   const bannerCss = (p) => `background-image:url('${(p.banner || "img/banner-default.jpg").replace(/'/g, "%27")}')`;
 
   const preset = (a, b) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="900" height="400" fill="url(#g)"/><circle cx="700" cy="120" r="190" fill="#f00122" opacity=".18"/><path d="M0 400L420 130 520 400zM300 400L690 190 900 400z" fill="#000" opacity=".45"/></svg>`);
@@ -1040,17 +1072,16 @@
   }
   async function leaderboard() {
     await syncLevel();
-    const h = app.querySelector(".prof-card h1, h1");
-    if (h && Auth.user()) { const b = h.querySelector(".lv"); if (b) b.outerHTML = levelBadge(); }
+    if (Auth.user() && !Auth.isDev()) { const b = app.querySelector(".badges .lv"); if (b) b.outerHTML = levelBadge(); }
     let top;
     try { top = (await Auth.call("leaderboard")).top; } catch (_) { return; }
     if (!/^#\/profile$/.test(location.hash) || app.querySelector(".lb")) return;
     const pod = [1, 0, 2].filter((i) => top[i]).map((i) => `<div class="lb-p p${i + 1}"><b>#${i + 1}</b><span>${R.esc(top[i].name)}</span><small>Lv. ${top[i].level}</small></div>`).join("");
     const rest = top.slice(3).map((u, i) => `<li style="animation-delay:${i * 70}ms"><b>#${i + 4}</b><span>${R.esc(u.name)}</span><small>Lv. ${u.level}</small></li>`).join("");
-    app.insertAdjacentHTML("beforeend", `<section class="lb"><h2>Leaderboard Top 10</h2>${top.length ? `<div class="lb-pod">${pod}</div><ol>${rest}</ol>` : `<p class="muted">Belum ada peserta.</p>`}</section>`);
+    const slot = document.getElementById("lbSlot"); if (slot) slot.insertAdjacentHTML("beforeend", `<section class="lb"><h2>Leaderboard Top 10</h2>${top.length ? `<div class="lb-pod">${pod}</div><ol>${rest}</ol>` : `<p class="muted">Belum ada peserta.</p>`}</section>`);
   }
   const levelBadge = () => {
-    if (Auth.isDev()) return `<span class="lv lv-dev">Lv. MAX • ✓ Developer</span>`;
+    if (Auth.isDev()) return `<span class="lv lv-dev">Lv. MAX</span>${DEV_BADGE}`;
     const lv = Math.min(100000, Math.max(cloudLv, 1 + S.totalWatched()));
     const tier = lv >= 50000 ? 5 : lv >= 10000 ? 4 : lv >= 1000 ? 3 : lv >= 100 ? 2 : 1;
     return `<span class="lv lv-${tier}">Lv. ${lv.toLocaleString("id-ID")}</span>`;
@@ -1071,13 +1102,8 @@
     const p = S.profile(), st = S.settings();
     const menu = [
       ["Edit Profil", "#/profile?p=edit", `<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>`],
-      ["Pengurusan Watchlist", "#/watchlist", `<path d="M12 3.5l2.7 5.5 6 .9-4.4 4.2 1 6L12 17.3 6.7 20l1-6L3.3 9.9l6-.9z"/>`],
       ["Sejarah Tontonan", "#/history", `<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/>`],
-      ["Download", "#/profile?p=download", `<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>`],
       ["Pengaturan", "#/profile?p=settings", GEAR],
-      ["Bahasa", "", `<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>`, "lang", labelOf(LANGS, st.lang)],
-      ["Tema Aplikasi", "", `<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>`, "theme", labelOf(THEMES, st.theme)],
-      ["Tentang DONGRUN", "#/profile?p=about", `<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>`],
       Auth.user()
         ? ["Keluar", "", `<path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9"/>`, "logout"]
         : ["Masuk / Daftar", "#/profile?p=login", `<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 8l-4 4 4 4M6 12h11"/>`],
@@ -1086,13 +1112,15 @@
       <section class="prof">
         <div class="prof-banner" style="${bannerCss(p)}"><button type="button" class="bn-btn" id="bnBtn">${I.camera} Tukar Banner</button></div>
         <a class="prof-av" href="#/profile?p=edit" aria-label="Kustomisasi profil">${avatarHtml(p)}</a>
-        <h1>${R.esc((Auth.user() && p.display) || (Auth.isDev() ? "Muhd Zamri" : p.name))} ${levelBadge()}</h1>
+        <h1>${R.esc(shownName(p))}</h1>
+        <div class="badges">${levelBadge()}</div>
         <p class="prof-role">${Auth.user() ? `ID: ${userId(Auth.user().name)}` : "Mode tetamu"}</p>
         <p class="prof-bio">${R.esc(p.bio || (Auth.user() ? "Belum ada bio. Tambah di Edit Profil." : "Masuk atau daftar untuk punya akun DONGRUN."))}</p>
         ${Auth.user() ? "" : `<a class="btn btn-red prof-login" href="#/profile?p=login">Masuk / Daftar</a>`}
         <div class="stats"><div><b>${S.totalWatched()}</b><small>Total Tontonan</small></div><div><b>${S.watchMinutes()}</b><small>Minit Tontonan</small></div><div><b>${S.watchlist().length}</b><small>Dalam Watchlist</small></div></div>
       </section>
-      <div class="menu">${menu.map(([t, h, ic, act, val]) => `<a href="${h || "#/profile"}" data-act="${act || ""}"><svg viewBox="0 0 24 24">${ic}</svg><span>${t}</span>${val ? `<em>${R.esc(val)}</em>` : ""}${I.chev}</a>`).join("")}</div>`;
+      <div id="lbSlot"></div>
+      <div class="menu grid">${menu.map(([t, h, ic, act, val]) => `<a href="${h || "#/profile"}" data-act="${act || ""}"><svg viewBox="0 0 24 24">${ic}</svg><span>${t}</span></a>`).join("")}</div>`;
     document.getElementById("bnBtn").addEventListener("click", () => bannerPicker((v) => { S.setProfile({ ...S.profile(), banner: v }); viewProfile(params); }));
     app.querySelectorAll(".menu a").forEach((a) => a.addEventListener("click", (e) => {
       const act = a.dataset.act;
@@ -1154,8 +1182,9 @@
         <div class="pe-av"><span id="peAv">${avatarHtml(draft)}</span><button class="cam" id="peCam" aria-label="Ganti avatar">${I.camera}</button></div>
         <div class="pe-btns"><button class="btn btn-ghost" id="peAvBtn">Ubah Avatar</button><button class="btn btn-ghost" id="peBnBtn">Ubah Banner</button></div>
         <input type="file" accept="image/*" id="peAvIn" hidden>
-        <label class="pe-name"><small>Nama</small><input id="peName" maxlength="24" value="${R.esc(draft.name)}" autocomplete="off"${Auth.user() ? " disabled" : ""}>${Auth.user() ? `<small class="pe-hint">Nama mengikuti username akun.</small>` : ""}</label>
-        ${Auth.user() ? `<label class="pe-name"><small>Nama paparan</small><input id="peDisplay" maxlength="24" value="${R.esc(draft.display || "")}" placeholder="Muhd Zamri"></label>` : ""}
+        ${Auth.user()
+          ? `<label class="pe-name"><small>Nama paparan</small><input id="peDisplay" maxlength="24" value="${R.esc(shownName(draft))}" autocomplete="off"><small class="pe-hint">Nama ini yang dilihat orang di profil dan komen.</small></label>`
+          : `<label class="pe-name"><small>Nama</small><input id="peName" maxlength="24" value="${R.esc(draft.name)}" autocomplete="off"></label>`}
         <label class="pe-name"><small>Bio ringkas</small><input id="peBio" maxlength="100" value="${R.esc(draft.bio || "")}"></label>
         <h3 class="pe-h">Pilih Bingkai Avatar</h3>
         <div class="frames" id="peFrames">${Array.from({ length: FRAMES }, (_, i) => `<button class="${(draft.frame || 0) === i ? "on" : ""}" data-f="${i}" aria-label="Bingkai ${i + 1}">${avatarHtml({ ...draft, frame: i })}</button>`).join("")}</div>
@@ -1177,10 +1206,14 @@
     pickFile(["peAvBtn", "peCam"], "peAvIn", 256, 256, "avatar");
     document.getElementById("peBnBtn").addEventListener("click", () => bannerPicker((v) => { draft.banner = v; redraw(); }));
     document.getElementById("peFrames").addEventListener("click", (e) => { const b = e.target.closest("button[data-f]"); if (b) { draft.frame = +b.dataset.f; redraw(); } });
-    document.getElementById("peSave").addEventListener("click", () => {
-      draft.name = Auth.user() ? Auth.user().name : document.getElementById("peName").value.trim().slice(0, 24) || "Tetamu";
+    document.getElementById("peSave").addEventListener("click", async () => {
+      draft.name = Auth.user() ? "" : document.getElementById("peName").value.trim().slice(0, 24) || "Tetamu";
       draft.bio = document.getElementById("peBio").value.trim();
-      const d = document.getElementById("peDisplay"); if (d) draft.display = d.value.trim();
+      const d = document.getElementById("peDisplay");
+      if (d) {
+        draft.display = d.value.trim();
+        try { await Auth.call("profile", { display: draft.display }); } catch (e) { if (e.status === 409) return toast(e.message); }
+      }
       S.setProfile(draft);
       toast("Profil disimpan");
       location.hash = "#/profile";

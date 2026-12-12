@@ -69,7 +69,7 @@ const DongRunStore = (() => {
     addComment(slug, text, ep) {
       const c = read("comments:" + slug, []);
       const u = authUser();
-      c.unshift({ name: prof().name, role: u && u.role === "dev" ? "dev" : "", lv: S_level(), ep: ep || "", likes: 0, liked: false, text, t: Date.now() });
+      c.unshift({ name: u ? prof().display || (u.role === "dev" ? "DONGRUNMU" : u.name) : prof().name, role: u && u.role === "dev" ? "dev" : "", lv: S_level(), ep: ep || "", likes: 0, liked: false, text, t: Date.now() });
       write("comments:" + slug, c.slice(0, 50));
     },
     likeComment(slug, t) {

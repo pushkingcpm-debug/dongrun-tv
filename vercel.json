@@ -6,11 +6,17 @@
     },
     {
       "source": "/sanka/:path*",
-      "destination": "https://www.sankavollerei.web.id/anime/:path*"
+      "destination": "/api/sanka/:path*"
     }
   ],
   "functions": {
     "api/dl.js": {
+      "maxDuration": 60
+    },
+    "api/sanka/[...path].js": {
+      "maxDuration": 30
+    },
+    "api/stream.js": {
       "maxDuration": 60
     }
   }

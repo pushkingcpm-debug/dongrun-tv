@@ -1,5 +1,23 @@
 # DongRun
 
+## Perubahan v54 — proxy header penuh, episod lengkap, pemain gaya Bilibili/Netflix
+**Wajib deploy semula ke Vercel** (ada fail fungsi baharu). Selepas deploy buka `https://DOMAIN-KAMU/api/health` → `sanka.status` mesti 200, `version` = 54.
+
+**1. API / stream / episod**
+- `api/sanka/[...path].js` (baharu) — `/sanka/*` kini fungsi Vercel (bukan rewrite polos): hantar header pelayar penuh (User-Agent, Accept-Language, Referer, Origin, Sec-Fetch-*, sec-ch-ua) ke SankaVollerei, cuba ulang dengan 3 profil pelayar, tolak balasan "banned / Cloudflare challenge", cache CDN (`s-maxage`). `vercel.json` rewrite `/sanka/:path*` → `/api/sanka/:path*`.
+- `api/stream.js` (baharu) — proksi PEMUTARAN (Range/206 + tulis semula .m3u8) dengan Referer/Origin dari sisi server. Pemain hanya memakainya sebagai cadangan bila fail langsung gagal / "Video blocked", sebelum pindah server.
+- `js/sanka.js` — `findEpisodes` kini **menggabung SEMUA senarai episod** dalam respons (bukan satu sahaja); `fillEpisodeGaps` menjana episod 1…N yang hilang dari pola slug (ditanda `synth`, butangnya pudar/putus-putus; kalau sumber tiada → mesej "belum tersedia"). Kalau pola slug tak seragam, tiada apa dijana.
+- Susunan server: **Odcdn dulu**, lalu fail langsung lain, embed dikenal, lain-lain; yang menolak iframe paling bawah. Peranti **belajar** (`dr:srvstat`): host yang pernah main naik, host yang berulang gagal turun. Butang baru "⏭ Video blocked? Coba server berikutnya" di halaman Tonton.
+- `normWatch`: kalau tiada stream ditemui lewat kunci bernama, imbas semua medan untuk iframe / host pemutar / fail langsung.
+- Diagnostik: `/api/health?d=<slug>&s=donghua` → jumlah episod terbaca, Ep terkecil/terbesar, bilangan dijana, struktur respons. **Kalau Renegade Immortal masih mula dari Ep 75, tampal keluaran ini** — saya tak dapat memanggil API sebenar dari sini.
+
+**2. Pemain ArtPlayer (js/player.js + css)**
+- 1 ketukan di mana-mana (termasuk tengah) = tunjuk/sorok kawalan sahaja. Pause hanya: butang ⏸, atau double-tap tengah. Punca asal: butang ▶/⏸ besar duduk di tengah skrin. Kini dibuang; juga `Artplayer.MOBILE_CLICK_PLAY/DBCLICK` dimatikan.
+- Double-tap kiri −10s / kanan +10s (ketuk berterusan menambah: 10→20→30), butang −10/+10 di bar, swipe mendatar untuk cari, masa `00:00 … 24:00`, garis kemajuan nipis bila kawalan tersembunyi, bar kaca lutsinar.
+- Fullscreen (⛶): `screen.orientation.lock('landscape')`; kalau ditolak atau layar masih portrait selepas 0.7s → putar CSS 90°. **Punca bug v53**: elemen fullscreen asli dipaksa 100%×100% oleh pelayar (!important pelayar menang), jadi putaran CSS tak pernah jalan. Kini elemen dalam (`.art-host`) yang diputar. Pemain iframe juga disahkan semula selepas lock.
+
+**Diuji** (Chromium emulasi telefon + video tempatan): tap tengah tak pause, double-tap ±10s, double-tap tengah pause, butang ⏸/±10, lock('landscape') dipanggil + putaran CSS, tiada ralat JS; proksi `/sanka` diuji dengan upstream palsu (header, ulang, blok → 503, traversal ditolak). **Belum diuji**: SankaVollerei sebenar, Vercel sebenar, Android/iPhone sebenar.
+
 ## Perubahan v51 — proxy pindah ke Vercel (Deno Deploy & Val Town dah tutup pendaftaran)
 - Tambah `api/dl.js` (muat turun .mp4 terus: stream + `Content-Disposition: attachment` + Range/206) dan `api/health.js` (diagnostik). `api/img.js` dan rewrite `/sanka/*` sudah ada di `vercel.json`.
 - **`window.DR_PROXY` kosongkan saja (`""`)** — semuanya same-origin di domain Vercel kamu. Tak perlu daftar platform lain.

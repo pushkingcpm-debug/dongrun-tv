@@ -39,14 +39,16 @@ module.exports = async (req, res) => {
 
     if (p === "leaderboard") {
       const z = await db("ZRANGE", "lb", 0, 9, "REV", "WITHSCORES"), top = [];
-      for (let i = 0; i < z.length; i += 2) top.push({ name: (await db("HGET", "names", z[i])) || z[i], level: +z[i + 1] });
+      for (let i = 0; i < z.length; i += 2) top.push({ name: (await db("HGET", "disp", z[i])) || (await db("HGET", "names", z[i])) || z[i], level: +z[i + 1] });
       return out({ ok: true, top });
     }
 
     if (p === "comments" && req.method === "GET") {
       const slug = String(req.query.slug || "").slice(0, 200);
       const list = (await db("LRANGE", "c:" + slug, 0, 49)).map((x) => JSON.parse(x));
+      const devName = (await db("HGET", "disp", "zamri")) || "DONGRUNMU";
       for (const c of list) {
+        if (c.role === "dev") c.name = devName;
         c.likes = await db("SCARD", "like:" + slug + ":" + c.t);
         c.liked = !!low && !!(await db("SISMEMBER", "like:" + slug + ":" + c.t, low));
       }
@@ -94,12 +96,20 @@ module.exports = async (req, res) => {
       return out({ ok: true, level: lv });
     }
 
+    if (p === "profile") {
+      const d = String(b.display || "").trim().slice(0, 24), dl = d.toLowerCase();
+      if (!d) { await db("HDEL", "disp", low); return out({ ok: true }); }
+      if (me.r !== "dev" && dl !== low && (RESERVED.includes(dl) || dl === "dongrunmu" || (await db("GET", "u:" + dl)))) return fail("Nama ini tidak boleh digunakan.", 409);
+      await db("HSET", "disp", low, d);
+      return out({ ok: true });
+    }
+
     const slug = String(b.slug || "").slice(0, 200);
     if (p === "comments") {
       const text = String(b.text || "").trim().slice(0, 300);
       if (!slug || !text) return fail("Komentar kosong.");
       if (!(await db("SET", "ccd:" + low, 1, "NX", "EX", 10))) return fail("Tunggu sebentar sebelum komen lagi.", 429);
-      const c = { name: me.n, role: me.r === "dev" ? "dev" : "", lv: await level(low), ep: String(b.ep || "").slice(0, 20), text, t: Date.now() };
+      const c = { name: (await db("HGET", "disp", low)) || (me.r === "dev" ? "DONGRUNMU" : me.n), role: me.r === "dev" ? "dev" : "", lv: await level(low), ep: String(b.ep || "").slice(0, 20), text, t: Date.now() };
       await db("LPUSH", "c:" + slug, JSON.stringify(c));
       await db("LTRIM", "c:" + slug, 0, 49);
       return out({ ok: true });

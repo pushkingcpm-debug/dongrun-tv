@@ -43,7 +43,7 @@ const DongRunAPI = (() => {
       home: ["/home"], latest: ["/latest/{p}", "/latest?page={p}"],
       popular: ["/popular/{p}", "/popular?page={p}"], movie: ["/movie/{p}", "/movie?page={p}"],
       genre: ["/genre/{slug}/{p}", "/genre/{slug}?page={p}"], schedule: ["/schedule"],
-      detail: ["/detail/{slug}"], episode: ["/episode/{slug}"],
+      detail: ["/detail/{slug}"], episode: ["/episode/{slug}"], search: ["/search/{q}"],
     },
   };
   const AP = "anime~", HP = "hub~", KP = "kuindo~"; // awalan slug: anime~ = Oploverz, kuindo~ = Animekuindo (Anime), hub~ = Donghub (Donghua)
@@ -59,7 +59,7 @@ const DongRunAPI = (() => {
   const CACHE_TTL = 5 * 60 * 1000;
   const LS = "dr:c:";
   const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(LS + k)); } catch (_) { return null; } };
-  const lsSet = (k, v) => { try { const s = JSON.stringify(v); if (s.length < 300000) localStorage.setItem(LS + k, s); } catch (_) {} };
+  const lsSet = (k, v) => { try { const s = JSON.stringify(v); if (s.length < 600000) localStorage.setItem(LS + k, s); } catch (_) {} };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // origin yang terakhir berhasil diingat (sesi + localStorage) supaya tak membuang waktu mencoba jalur yang gagal setiap kali
   let originIdx = 0;
@@ -273,6 +273,8 @@ const DongRunAPI = (() => {
     return out;
   }
   const PAGE = 20;
+  // v54: lengkapkan senarai episod (lubang 1…N dijana dari pola slug; ditanda synth)
+  const complete = (o) => { if (o && Array.isArray(o.episodes) && o.episodes.length) { try { o.episodes = Sanka.fillEpisodeGaps(o.episodes, o.totalEpisodes); } catch (_) {} } return o; };
   const pick = (o, ...keys) => { for (const k of keys) if (o && o[k] != null && o[k] !== "") return o[k]; return ""; };
 
   // item lokal → bentuk UI
@@ -439,6 +441,7 @@ const DongRunAPI = (() => {
         const d = Sanka.normDetail(json);
         if (!d.title) throw new Error("Judul tidak ditemukan");
         const o = { ...d, slug, type: xs === "anime" || xs === "kuindo" ? "Anime" : (d.type || "Donghua"), src: xs, episodes: d.episodes.map((e) => ({ ...e, slug: xp + e.slug })) };
+        complete(o);
         saveMeta(slug, o);
         noteEps(slug, d.episodes.length, parseFloat(d.totalEpisodes) || 0, d.status);
         return applyMeta(o);
@@ -464,7 +467,7 @@ const DongRunAPI = (() => {
         if (lv && direct && !(it && localEpisodes(it, L).length)) noteEps(slug, lv.episodes.length, parseFloat((it && it.latestEpisode) || hintEp[slug] || lv.latestEpisode || lv.totalEpisodes) || 0, lv.status || (it && it.status));
       }
       if (!it && !lv) throw new Error("Judul tidak ditemukan");
-      if (!it) return applyMeta(lv);
+      if (!it) return applyMeta(complete(lv));
       const base = item(it);
       const eps = it.episodes && it.episodes.length ? localEpisodes(it, L) : (lv && lv.episodes.length ? lv.episodes : localEpisodes(it, L));
       const out = {
@@ -482,7 +485,7 @@ const DongRunAPI = (() => {
         out.type = base.type || lv.type || "";
         out.rating = base.rating || lv.rating || "";
       }
-      return out;
+      return complete(out);
     },
     // isi poster/jumlah episod judul yang belum punya, pelan-pelan di latar
     async prefetchMeta(max = 6) {
@@ -528,6 +531,23 @@ const DongRunAPI = (() => {
     isAnime, isHub,
     hubGenres: () => FALLBACK_GENRES,
 
+    // v55: episod sama di sumber satu lagi → server tambahan. Gagal = senarai kosong.
+    async extraServers(slug, title, epNo) {
+      const from = srcOf(slug);
+      if (from !== "donghua" && from !== "donghub") return [];
+      const to = from === "donghua" ? "donghub" : "donghua";
+      const streams = async (s) => Sanka.normWatch(await call(to, "episode", { slug: s }, () => true, { timeout: 8000, tries: 1 })).streams;
+      try { const x = await streams(rawSlug(slug)); if (x.length) return x; } catch (_) {}
+      try {
+        const key = titleKey(title);
+        const found = Sanka.normList(await call(to, "search", { q: title }, () => true, { timeout: 8000, tries: 1 })).find((x) => titleKey(x.title) === key);
+        if (!found) return [];
+        const d = Sanka.normDetail(await call(to, "detail", { slug: found.slug }, () => true, { timeout: 8000, tries: 1 }));
+        const ep = d.episodes.find((e) => parseFloat(e.episode) === parseFloat(epNo));
+        return ep ? await streams(ep.slug) : [];
+      } catch (_) { return []; }
+    },
+
     async episode(slug) {
       const src = srcOf(slug), s = rawSlug(slug), anime = src !== "donghua", pre = PFX[src]; // "anime" di sini = sumber luar (Oploverz/Donghub): tak dicocokkan ke katalog lokal
       const L = await local();
@@ -543,7 +563,7 @@ const DongRunAPI = (() => {
       try {
         w = Sanka.normWatch(await call(src, "episode", { slug: s }, hasVideo));
         if (!w.streams.length) { await sleep(1200); w = Sanka.normWatch(await call(src, "episode", { slug: s }, hasVideo)); }
-      } catch (e) { const err = new Error("Server video sedang sibuk. Coba lagi sebentar lagi."); err.blocked = e.blocked; throw err; }
+      } catch (e) { const err = new Error(e && e.terminal ? "Episode ini belum tersedia di sumber (404)." : "Server video sedang sibuk. Coba lagi sebentar lagi."); err.blocked = e && e.blocked; throw err; }
       let series = w.series && w.series.slug ? { slug: pre + w.series.slug, title: w.series.title } : null;
       if (!series) {
         const m = !anime && slugPrefixMatch(s, L);
