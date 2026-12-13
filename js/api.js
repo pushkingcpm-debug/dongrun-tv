@@ -650,10 +650,9 @@ const DongRunAPI = (() => {
     // v71: resolver pihak ketiga dibuang; pengekstrakan fail langsung dibuat oleh /api/resolve milik server sendiri (lihat js/app.js).
     async extraServers(slug, title, epNo) { return this.twinServers(slug, title, epNo).catch(() => []); },
 
-    async twinServers(slug, title, epNo) {
-      const from = srcOf(slug);
-      if (from !== "donghua" && from !== "donghub") return [];
-      const to = from === "donghua" ? "donghub" : "donghua";
+    // v76: satu fungsi sumber-kembar dipakai ulang untuk SETIAP pasangan ("to") yang dicuba —
+    // pencarian ikut tajuk + nombor episod, jadi skema slug tak perlu sama antara sumber.
+    async _twinFrom(to, slug, title, epNo) {
       const streams = async (s) => Sanka.normWatch(await call(to, "episode", { slug: s }, () => true, { timeout: 8000, tries: 1 })).streams;
       try { const x = await streams(rawSlug(slug)); if (x.length) return x; } catch (_) {}
       try {
@@ -667,6 +666,29 @@ const DongRunAPI = (() => {
         const ep = d.episodes.find((e) => parseFloat(e.episode) === parseFloat(epNo)) || d.episodes.find((e) => new RegExp("(^|[^0-9])" + parseFloat(epNo) + "([^0-9]|$)").test(String(e.slug || "")));
         return ep ? await streams(ep.slug) : [];
       } catch (_) { return []; }
+    },
+    // v76: sebelum ini kembar hanya wujud antara Donghua ↔ Donghub — keempat-empat sumber Anime
+    // (Oploverz/Animekuindo/Animasu/Winbu) TIADA sumber kembar langsung, jadi satu episod yang
+    // videonya hilang/rosak di sumber asal terus tersekat tanpa percubaan lain. Sekarang episod
+    // Anime yang gagal cuba kesemua 3 sumber Anime lain (ikut giliran) sebelum mengalah.
+    async twinServers(slug, title, epNo) {
+      const from = srcOf(slug);
+      if (from === "donghua" || from === "donghub") return this._twinFrom(from === "donghua" ? "donghub" : "donghua", slug, title, epNo);
+      const ANIME_SRCS = ["anime", "kuindo", "animasu", "winbu"];
+      if (!ANIME_SRCS.includes(from)) return [];
+      // v76: ketiga-tiga sumber Anime lain dicuba SERENTAK (bukan satu-satu) supaya jumlah masa tunggu
+      // tetap setara satu percubaan sahaja; yang pertama jumpa stream terus dipakai, [] hanya bila SEMUA gagal.
+      const others = ANIME_SRCS.filter((x) => x !== from);
+      return new Promise((resolve) => {
+        let pending = others.length, settled = false;
+        const finishEmpty = () => { if (!settled && --pending === 0) { settled = true; resolve([]); } };
+        others.forEach((to) => {
+          this._twinFrom(to, slug, title, epNo).then((r) => {
+            if (settled) return;
+            if (r && r.length) { settled = true; resolve(r); } else finishEmpty();
+          }).catch(finishEmpty);
+        });
+      });
     },
 
     // v60: senarai episod NYATA daripada sumber kembar (Anichin ↔ Donghub) untuk ganti episod pudar (dijana).

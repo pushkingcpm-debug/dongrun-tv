@@ -21,7 +21,12 @@ const DongRunRender = (() => {
     if (typeof o === "string") return IMG_RE.test(o) || /^(https?:)?\/\/.+(image|img|poster|thumb|cover|cdn)/i.test(o) ? o : "";
     if (typeof o !== "object") return "";
     const keys = Object.keys(o);
-    const pref = keys.filter((k) => /^(image|img|poster|thumbnail|thumb|cover|banner|photo|picture)/i.test(k));
+    // v76: dulu "thumbnail"/"thumb" (biasanya gambar KECIL dari API) boleh terpilih dulu daripada "poster"/"cover"/
+    // "banner" (biasanya gambar BESAR) semata² sebab urutan field dalam objek — poster jadi kabur bila diregangkan
+    // besar di kad. Sekarang field "besar" diutamakan dulu, "thumb/thumbnail" ditinggalkan ke belakang kumpulan.
+    const BIG_FIRST = ["poster", "cover", "banner", "backdrop", "image", "img", "photo", "picture", "thumbnail", "thumb"];
+    const rankKey = (k) => { const i = BIG_FIRST.findIndex((p) => new RegExp("^" + p, "i").test(k)); return i < 0 ? BIG_FIRST.length : i; };
+    const pref = keys.filter((k) => /^(image|img|poster|thumbnail|thumb|cover|banner|photo|picture)/i.test(k)).sort((a, b) => rankKey(a) - rankKey(b));
     for (const k of [...pref, ...keys.filter((k) => !pref.includes(k))]) {
       const v = o[k];
       const hit = typeof v === "string" ? (pref.includes(k) || IMG_RE.test(v) ? v : "") : findImg(v, depth + 1);

@@ -9,7 +9,7 @@ const PRIVATE = /^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3
 const cache = new Map(); // url → { t, v }
 const TTL = 5 * 60 * 1000;
 
-async function get(url, referer, ms = 8000) {
+async function get(url, referer, ms = 5000) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), ms);
   try {

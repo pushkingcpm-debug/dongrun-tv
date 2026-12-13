@@ -39,6 +39,20 @@
   const killPlayer = () => { if (livePlayer) { try { livePlayer.destroy(); } catch (_) {} livePlayer = null; } };
   const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-presentation";
   let nav = 0; // naik setiap pindah halaman
+  let lastHash = ""; // hash sebelum route() semasa — dipakai kesan tukar episode dalam skrin tonton yang sama
+  // v76: palang tipis di atas skrin — ganti skrin "Menyiapkan pemutar…" penuh bila tukar episode ke episode (video lama terus main sementara yang baru dimuat)
+  let epBarEl = null;
+  function epBar(show) {
+    if (show) {
+      if (!epBarEl) { epBarEl = document.createElement("div"); epBarEl.className = "ep-bar"; document.body.appendChild(epBarEl); }
+      epBarEl.classList.remove("done");
+      requestAnimationFrame(() => epBarEl && epBarEl.classList.add("on"));
+    } else if (epBarEl) {
+      const el = epBarEl; epBarEl = null;
+      el.classList.add("done");
+      setTimeout(() => el.remove(), 350);
+    }
+  }
 
   // ---------- utils ----------
   const qs = (o) => { const p = new URLSearchParams(); Object.entries(o).forEach(([k, v]) => v != null && p.set(k, v)); return p.toString(); };
@@ -802,10 +816,14 @@
   }
 
   // ---------- WATCH ----------
-  async function viewWatch(epSlug) {
+  async function viewWatch(epSlug, opt = {}) {
     const my = nav;
     setTab(""); mode("bare");
-    app.innerHTML = R.loading("Menyiapkan pemutar…");
+    // v76: tukar episode dalam skrin tonton yang sama → skip skrin kosong "Menyiapkan pemutar…";
+    // skrin/video episode SEBELUM ini kekal kelihatan (dan terus main) sementara episode baru dimuat di latar,
+    // lalu bertukar terus ke pemain baru sebaik data sedia — bukan tunggu skrin kosong dulu.
+    const fast = !!(opt.fast && document.querySelector(".player-top"));
+    if (fast) epBar(true); else app.innerHTML = R.loading("Menyiapkan pemutar…");
     try {
       const ep = await API.episode(epSlug);
       if (my !== nav) return;
@@ -851,10 +869,12 @@
       if (!servers.length && quietRetry({}, { max: 1, wait: 2500 })) return; // v59: tiada sumber sama sekali → cuba ambil semula sekali sebelum menunjuk ralat
       servers.sort((x, y) => Sanka.rankStream(x.url) - Sanka.rankStream(y.url)); // fail langsung → embed yang dikenal → lain-lain → yang menolak iframe (desustream dll.) paling belakang; stabil
       const withApi = (u) => (/dailymotion\.com/.test(u) && !/api=/.test(u) ? u + (u.includes("?") ? "&" : "?") + "api=postMessage" : u);
-      const srvName = (i) => "DONGRUN Server " + (i + 1);
+      // v76: label server dipermudah — tiada lagi nama sumber/jenama ("ArtPlayer", "DONGRUN Server N") yang terdedah ke pengguna.
+      // Slot pertama (server utama / custom) sentiasa dipanggil "DR"; selebihnya sekadar nombor polos 1, 2, 3, …
+      const srvName = (i) => (i === 0 ? "DR" : String(i));
       const qOf = (u) => { const m = String(u).match(/(?:^|[^\d])(2160|1440|1080|720|480|360)p?(?:[^\d]|$)/); return m ? m[1] + "p" : ""; };
-      const srvOpts = () => servers.map((s, i) => `<option value="${i}">${srvName(i)}${qOf(s.url) ? " • " + qOf(s.url) : ""}${Sanka.isDirect(s.url) ? " • ArtPlayer" : ""}</option>`).join("");
-      const syncSrv = () => { const sel = document.getElementById("srvSel"), l = document.getElementById("srvLbl"); if (!sel || !l) return; const i = +sel.value || 0, q = servers[i] ? qOf(servers[i].url) : ""; l.textContent = "Server " + (i + 1) + (q ? " • " + q : ""); };
+      const srvOpts = () => servers.map((s, i) => `<option value="${i}">${srvName(i)}${qOf(s.url) ? " • " + qOf(s.url) : ""}</option>`).join("");
+      const syncSrv = () => { const sel = document.getElementById("srvSel"), l = document.getElementById("srvLbl"); if (!sel || !l) return; const i = +sel.value || 0, q = servers[i] ? qOf(servers[i].url) : ""; l.textContent = srvName(i) + (q ? " • " + q : ""); };
 
       if (seriesSlug && sd) S.addHistory({ slug: seriesSlug, title: sd.title, image, episode: epNo, episodeSlug: epSlug });
 
@@ -868,6 +888,8 @@
         fs: `<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>`,
       };
 
+      if (fast) killPlayer(); // pemain episode lama dimatikan tepat sebelum ditukar — bukan serta-merta lepas ditekan
+      epBar(false);
       app.innerHTML = `
         <div class="player-top">
           <div class="player" id="player">
@@ -1018,8 +1040,9 @@
           let el = document.getElementById("failInfo");
           if (!el && hint) { el = document.createElement("p"); el.id = "failInfo"; el.className = "muted w-hint"; hint.after(el); }
           if (el) {
-            const n = servers.findIndex((x) => x.url === url) + 1;
-            el.innerHTML = `Server ${n} gagal (${R.esc(new URL(url).host)} · ${R.esc(String(why).slice(0, 60))}). <a class="lnk" target="_blank" rel="noopener" href="/api/stream?u=${encodeURIComponent(url)}&dbg=1">Cek sebab</a> · <a class="lnk" href="#" id="failCopy">Salin</a>`;
+            const i = servers.findIndex((x) => x.url === url);
+            // v76: label gagal pun ikut nama ringkas (DR / nombor) — hostname sebenar tidak dipaparkan lagi
+            el.innerHTML = `Server ${R.esc(srvName(Math.max(0, i)))} gagal (${R.esc(String(why).slice(0, 60))}). <a class="lnk" target="_blank" rel="noopener" href="/api/stream?u=${encodeURIComponent(url)}&dbg=1">Cek sebab</a> · <a class="lnk" href="#" id="failCopy">Salin</a>`;
             el.querySelector("#failCopy").onclick = (ev) => { ev.preventDefault(); try { navigator.clipboard.writeText(url + " | " + why); toast("Disalin"); } catch (_) {} };
           }
         } catch (_) {}
@@ -1082,7 +1105,7 @@
       // host begitu TETAP dicuba lewat resolve; kalau berjaya dapat fail .m3u8/.mp4 langsung, ArtPlayer main
       // terus dan kad blokir itu tidak muncul sama sekali.
       const resolveP = Promise.all(servers.filter((x) => !DongRunPlayer.isDirect(x.url)).slice(0, 5).map((x) =>
-        fetch(RBASE + "/api/resolve?u=" + encodeURIComponent(x.url), { signal: AbortSignal.timeout(12000) })
+        fetch(RBASE + "/api/resolve?u=" + encodeURIComponent(x.url), { signal: AbortSignal.timeout(6000) })
           .then((r) => (r.ok ? r.json() : null)).then((j) => { if (j && j.ok && j.url) { (window.DR_REFS = window.DR_REFS || {})[j.url] = j.ref || ""; return j.url; } return null; }).catch(() => null))).then((l) => l.filter(Boolean));
       const moreP = Promise.all([API.extraServers(epSlug, title, epNo).catch(() => []), resolveP]).then(([a, b]) => [...new Set([...b, ...a].map((u) => Sanka.fixStream(R.fixUrl(u))).filter(Boolean))]).catch(() => []);
       // v61: terus buka server pertama (tiada skrin tunggu); fail langsung dari sumber kembar menyusul & naik taraf senyap di bawah
@@ -1750,12 +1773,16 @@
     const [path, q] = hash.split("?");
     const parts = path.split("/").filter(Boolean);
     const params = new URLSearchParams(q || "");
+    // v76: tukar episode → episode (keduanya laluan "watch") kekal "panas": pemain lama terus main, tak dipotong serta-merta
+    const epToEp = parts0(hash) === "watch" && parts0(lastHash) === "watch";
+    lastHash = hash;
     nav++;
+    epBar(false); // navigasi baru bermula → palang tukar-episode yang masih tergantung (kalau ada) dibersihkan
     clearInterval(heroTimer);
     const openSheet = document.getElementById("sheet"); if (openSheet) openSheet.remove();
     if (msgHandler) { window.removeEventListener("message", msgHandler); msgHandler = null; }
     if (parts0(hash) === "watch") closeMini(); else floatPlayer();
-    killPlayer();
+    if (!epToEp) killPlayer();
     window.scrollTo(0, 0);
 
     const [a, b, c] = parts;
@@ -1767,7 +1794,7 @@
     if (a === "genre-anime") return viewAnimeGenre(decodeURIComponent(b || ""));
     if (a === "genre-hub") return viewHubGenre(decodeURIComponent(b || ""));
     if (a === "anime") return viewDetail(decodeURIComponent(b || ""), params);
-    if (a === "watch") return viewWatch(decodeURIComponent(b || ""));
+    if (a === "watch") return viewWatch(decodeURIComponent(b || ""), { fast: epToEp });
     if (a === "schedule") return viewSchedule(params);
     if (a === "watchlist") return viewWatchlist();
     if (a === "history") return viewHistory();
