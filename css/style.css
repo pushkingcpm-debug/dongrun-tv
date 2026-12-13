@@ -750,7 +750,7 @@ body[data-mode="home"] .app{display:flow-root}
 /* v57 — bar kawalan */
 .pl-time{margin-left:6px;white-space:nowrap;font-size:var(--pl-fs);font-weight:600;font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #000}
 .pl-bot>.pl-seek{flex:none;width:100%}
-.pl-root:not(.pl-fs) .pl-prev,.pl-root:not(.pl-fs) .pl-next,.pl-chip.pl-q.static{display:none}
+.pl-root:not(.pl-fs) .pl-prev,.pl-root:not(.pl-fs) .pl-next{display:none} /* v88: kualiti sentiasa dipapar */
 .ep-pill.unk{visibility:visible;opacity:.75} /* v61: jangan sorok kapsul */
 
 /* v58 */

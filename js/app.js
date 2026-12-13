@@ -258,12 +258,12 @@
     if (e && e.terminal) return false;
     const h = location.hash, now = Date.now(), r = retryLog.get(h);
     const rec = r && now - r.t < 90000 ? r : { n: 0, t: now };
-    const max = opt.max || 1; // v84: ulang senyap sekali sahaja, kemudian terus tunjuk ralat + "Coba lagi"
+    const max = opt.max || (e && e.blocked ? 1 : 3);
     if (rec.n >= max) return false;
     rec.n++; retryLog.set(h, rec);
     const my = nav;
     app.innerHTML = R.loading("Masih menyambung… (" + rec.n + "/" + max + ")");
-    setTimeout(() => { if (my === nav) route(); }, opt.wait || (e && e.blocked ? 6000 : 1500));
+    setTimeout(() => { if (my === nav) route(); }, opt.wait || (e && e.blocked ? 6000 : [1500, 3000, 5000][rec.n - 1]));
     return true;
   }
   window.addEventListener("dr:retry", () => { retryLog.delete(location.hash); route(); });
@@ -610,6 +610,7 @@
       el.innerHTML = data.length
         ? `<p class="muted">${data.length} judul untuk “${R.esc(q)}”${pending ? " · masih mencari sumber lain…" : ""}</p>${section("Serial", series)}${section("Movie", movies)}`
         : `<p class="muted">0 judul untuk “${R.esc(q)}”</p>${R.empty("Tidak ada judul yang cocok.")}`;
+      R.hydrate(el); // v86: lencana diisi terus, tak tunggu semua sumber siap
     };
     try {
       // v78: hasil tampil progresif begitu satu sumber siap (tak perlu tunggu sumber paling lambat)
@@ -1051,6 +1052,7 @@
         if (mini) return closeMini();
         if (id !== nav2) return;
         failed.add(url); // v57: pindah senyap, cuba setiap server sekali
+        try { Object.keys(localStorage).filter((k) => k.startsWith("dr:rs:") && JSON.parse(localStorage.getItem(k) || "{}").u === url).forEach((k) => localStorage.removeItem(k)); } catch (_) {} // v89: link mati jangan dipakai lagi
         frozen = true; badUrls.add(url); // v79: kunci nama server supaya "DR N" yang gagal tidak berpindah ke server lain
         // v81: mesej "Server DR N gagal … Cek sebab · Salin" dibuang — pindah ke server seterusnya secara senyap
         const ni = servers.findIndex((s) => !failed.has(s.url));

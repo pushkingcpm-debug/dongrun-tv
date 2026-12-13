@@ -131,7 +131,7 @@ const DongRunAPI = (() => {
     const p = (async () => {
       // v52: retry senyap. Pusingan 1 cuba semua laluan; kalau gagal sementara (lambat / 5xx / rangkaian), tunggu lalu ulang
       // dengan had masa lebih panjang. 403 / 429 / 503 TIDAK diulang (boleh buat IP pengguna kena block).
-      const rounds = opt.tries === 1 ? 1 : 2, base = opt.timeout || 10000; // v84: 22s → 10s (pusingan 2: 14s) supaya tak lama tersangkut
+      const rounds = opt.tries === 1 ? 1 : 2, base = opt.timeout || 22000; // v86: mesti lebih panjang daripada had proxy (20s); 10s dalam v84 memotong balasan lambat
       const OL = ORIGINS, cur = originIdx;
       const order = OL.map((_, i) => i).sort((a, b) => (a === cur ? -1 : b === cur ? 1 : a - b));
       const skip = new Set();
@@ -261,7 +261,8 @@ const DongRunAPI = (() => {
   const titleKey = (t) => String(t || "")
     .normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .replace(/(\d)[.,\s](?=\d{3}\b)/g, "$1")
-    .replace(/[\[(][^\])]*\b(sub(title)?|indo(nesia)?|episode|eps?|batch|season|s\d+)\b[^\])]*[\])]/g, " ")
+    .replace(/\b(\d{1,2})(?:st|nd|rd|th)\s+season\b/g, " season $1 ").replace(/\bs(\d{1,2})\b/g, " season $1 ") // v86: "S4" = "4th Season" = "Season 4"
+    .replace(/[\[(][^\])]*\b(sub(title)?|indo(nesia)?|episode|eps?|batch)\b[^\])]*[\])]/g, " ")
     .replace(/\b(subtitle\s+indonesia|sub\s+indo(nesia)?|sub\s*indo|episode\s+\d+.*|eps?\s*\d+.*)$/g, " ")
     .replace(/\b(season\s*0?1|1st\s+season)\b/g, " ")
     .replace(/&/g, "and").replace(/[^a-z0-9]/g, "");
@@ -406,7 +407,7 @@ const DongRunAPI = (() => {
   // v74: bentuk SEBENAR Winbu: /episode → data.streams[] = { resolution, server, data: { post, nume, type } } (+ data.downloads[]);
   //      /server?post&nume&type → { embed_url, html: "<iframe src=…>" }. Satu entri per nama server (resolusi terbaik: 720 > 1080 > 480 > 360),
   //      disusun ikut hos yang paling mudah diekstrak oleh /api/resolve: Pixeldrain → Blogspot → VidHide → Kraken → MEGA (iframe sahaja).
-  const WB_RES = [720, 1080, 480, 360], WB_HOST = ["pixel", "blog", "vidhide", "kraken", "filedon", "mp4", "mega"];
+  const WB_RES = [1080, 720, 480, 360], WB_HOST = ["pixel", "blog", "vidhide", "kraken", "filedon", "mp4", "mega"];
   async function winbuEmbeds(raw) {
     const d = raw && raw.data && typeof raw.data === "object" ? raw.data : raw || {};
     let items = (Array.isArray(d.streams) ? d.streams : []).filter((x) => x && x.data && x.data.post != null && x.data.nume != null);
@@ -521,7 +522,7 @@ const DongRunAPI = (() => {
       const L = await local();
       const n = norm(text);
       const loc = n ? L.items.filter((i) => norm(i.title).includes(n) || norm(i.slug).includes(n)).map(item) : [];
-      const t = { timeout: 12000, tries: 1 };
+      const t = { timeout: 21000, tries: 1 }; // v86: proxy boleh ambil sampai 20s; hasil tetap dipapar berperingkat
       const R = { dl: [], hv: [], al: [], kl: [], as_: [], wb: [] };
       let fails = 0, lastErr = null;
       const build = () => {
@@ -536,9 +537,9 @@ const DongRunAPI = (() => {
         .then((j) => clean(Sanka.normList(j)).map((x) => live(x, src)))
         .catch((e) => { fails++; lastErr = e; return []; })
         .then((r) => { R[key] = r; if (opt.onPart) { try { opt.onPart(build()); } catch (_) {} } });
-      await Promise.all([srch("dl", "donghua"), srch("hv", "donghub"), srch("as_", "animasu"), srch("wb", "winbu")]);
+      await Promise.all([srch("dl", "donghua"), srch("hv", "donghub"), srch("as_", "animasu"), srch("wb", "winbu"), srch("al", "anime")]); // v86: Oploverz dicari juga
       const out = build();
-      if (opt.strict && !out.length && fails >= 4 && lastErr) throw lastErr; // 4 sumber: Donghua, Donghub, Animasu, Winbu
+      if (opt.strict && !out.length && fails >= 5 && lastErr) throw lastErr; // 4 sumber: Donghua, Donghub, Animasu, Winbu
       return out;
     },
     // v73: kalau detail gagal (slug lama / bentuk respons beza / sumber tak lagi ada judul itu) → cari judul sama di semua sumber & buka yang jumpa
@@ -760,7 +761,7 @@ const DongRunAPI = (() => {
       let w, lastE;
       const hasVideo = (j) => Sanka.normWatch(j).streams.length > 0;
       // v59: sehingga 3 percubaan (jeda 1.2s / 2.5s); 404 sebenar & sekatan (403/429/503) tidak diulang
-      for (let a = 0; a < 2 && !(w && w.streams.length); a++) { // v84: 3 → 2 percubaan
+      for (let a = 0; a < 3 && !(w && w.streams.length); a++) {
         if (a) await sleep(800);
         try {
           const raw = await call(src, "episode", { slug: s }, src === "winbu" ? () => true : hasVideo);

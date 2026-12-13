@@ -117,7 +117,11 @@ HOSTS.push(
     test: /(^|\.)blogger\.com$/i,
     async run(u) {
       const html = await get(u.href, "https://www.blogger.com/");
-      const urls = [...html.matchAll(/"play_url"\s*:\s*"([^"]+)"/g)].map((x) => unesc(x[1].replace(/\\u003d/g, "=").replace(/\\u0026/g, "&")));
+      // v87: pilih kualiti tertinggi (itag 37=1080p, 22=720p, 59=480p, 18=360p), bukan sekadar yang pertama
+      const ORDER = [37, 22, 59, 18], rank = (f) => { const i = ORDER.indexOf(f); return i < 0 ? ORDER.length : i; };
+      const urls = [...html.matchAll(/"play_url"\s*:\s*"([^"]+)"(?:\s*,\s*"format_id"\s*:\s*(\d+))?/g)]
+        .map((x) => ({ u: unesc(x[1].replace(/\\u003d/g, "=").replace(/\\u0026/g, "&")), f: +x[2] || 0 }))
+        .sort((a, b) => rank(a.f) - rank(b.f)).map((x) => x.u);
       return urls[0] ? { url: urls[0], kind: "file", via: "blogger" } : null;
     },
   },

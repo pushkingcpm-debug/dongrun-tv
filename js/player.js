@@ -74,7 +74,7 @@ const DongRunPlayer = (() => {
     let hls = null;
     const startHls = (video, url, a) => {
       if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
-      hls = new Hls({ maxBufferLength: 40, startFragPrefetch: true, enableWorker: true, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3 });
+      hls = new Hls({ abrEwmaDefaultEstimate: 5000000, maxBufferLength: 40, startFragPrefetch: true, enableWorker: true, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3 });
       if (a) a.hls = hls;
       hls.loadSource(url);
       hls.attachMedia(video);

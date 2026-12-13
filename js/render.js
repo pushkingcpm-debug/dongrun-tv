@@ -155,8 +155,9 @@ const DongRunRender = (() => {
     const n = k ? k[1] : (s.match(/\d+(\.\d+)?/) || [])[0];
     return n && parseFloat(n) > 0 ? n : "";
   };
+  const knownEp = new Map(); // v86: nombor episod yang sudah dijumpai kekal bila senarai dilukis semula
   function epTag(item) {
-    const n = epNum(item.latestEpisode) || epNum(item.episodeCount);
+    const n = epNum(item.latestEpisode) || epNum(item.episodeCount) || knownEp.get(item.slug);
     if (n) return `<span class="ep-pill">Ep ${n}</span>`;
     return /movie|film/i.test((item.type || "") + " " + (item.format || "")) ? `<span class="ep-pill">Movie</span>` : `<span class="ep-pill unk">Ep —</span>`;
   }
@@ -173,7 +174,8 @@ const DongRunRender = (() => {
         const d = await DongRunAPI.detail(el.dataset.fill, { bg: true });
         const k = statusKind(d.status), eps = d.episodes || [];
         const nums = eps.map((e) => parseFloat(epNum(e.episode))).filter(Number.isFinite);
-        const n = nums.length ? Math.max(...nums) : eps.length;
+        const n = (nums.length ? Math.max(...nums) : eps.length) || parseFloat(epNum(d.latestEpisode)) || 0;
+        if (n) knownEp.set(el.dataset.fill, n);
         document.querySelectorAll("a[data-fill]").forEach((a) => { // judul sama di beberapa rel
           if (a.dataset.fill !== el.dataset.fill) return;
           const st = a.querySelector(".st"), ep = a.querySelector(".ep-pill");

@@ -350,7 +350,7 @@
   // video betul (tidak salah tajuk) tapi lambat buffer. Blogger/Kraken/MEGA/Odcdn biasanya lebih laju.
   const SLOW_DIRECT = /pdrain|pixeldrain/i;
   const baseRank = (u) => {
-    if (DIRECT.test(u)) { const h = hostOf(u); return /odcdn/i.test(h) ? 0 : SLOW_DIRECT.test(h) ? 15 : 10; }
+    if (DIRECT.test(u)) { const h = hostOf(u); const q = /(?:^|\D)(360|480)p?(?:\D|$)/.test(u) ? 4 : /(?:^|\D)1080p?(?:\D|$)/.test(u) ? -1 : 0; return q + (/odcdn/i.test(h) ? 0 : SLOW_DIRECT.test(h) ? 15 : 10); } // v87: fail 360/480p di belakang
     return isBadEmbed(u) ? 290 : TOUCHY_EMBED.test(hostOf(u)) ? 260 : goodHost(u) ? 220 : 230;
   };
   function rankStream(u) {
