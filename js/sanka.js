@@ -356,7 +356,8 @@
   // v92: pemain VK (vk.com / vkvideo.ru) = SERVER UTAMA. Kalau episod ada sumber VK, ia sentiasa di depan semua (fail langsung & embed lain jadi cadangan).
   const isVK = (u) => /(^|\.)(vk\.com|vk\.ru|vkvideo\.ru)$/i.test(hostOf(u));
   function rankStream(u) {
-    if (isVK(u)) return -1000;
+    if (typeof window !== "undefined" && window.DR_VK && window.DR_VK[u]) return -2000; // v95: fail langsung hasil /api/resolve dari VK = paling utama (pemain DongRun penuh)
+    if (isVK(u)) return -1000; // lalu iframe VK (kawalan DongRun lewat API VK)
     let r = baseRank(u);
     const rec = readStats()[hostOf(u)];
     if (rec && Date.now() - rec.t < STAT_TTL) { if (rec.bad >= 2 && rec.bad > rec.ok) r += 60; else if (rec.ok > 0 && rec.bad === 0) r -= 5; }

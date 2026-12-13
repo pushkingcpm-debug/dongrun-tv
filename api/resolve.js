@@ -72,6 +72,20 @@ const unesc = (t) => String(t).replace(/&quot;/g, '"').replace(/&#34;/g, '"').re
 const b64 = (t) => { try { return Buffer.from(String(t), "base64").toString("utf8"); } catch (_) { return ""; } };
 
 HOSTS.push(
+  { // v95: VK Video: video_ext.php?oid&id&hash → playerParams berisi "url144…url1080" (mp4) dan "hls" → fail langsung (ambil kualiti tertinggi ≤1080p).
+    // Pautan VK terikat sesi/IP → pemain DongRun cuba terus dahulu, gagal → /api/stream (Referer vk.com) → gagal → iframe VK dgn kawalan sendiri.
+    test: /(^|\.)(vk\.com|vk\.ru|vkvideo\.ru)$/i,
+    async run(u) {
+      const html = await get(u.href, "https://vk.com/", 8000);
+      if (!html) return null;
+      const t = unesc(html);
+      const files = [...t.matchAll(/"url(144|240|360|480|720|1080)"\s*:\s*"(https?:[^"]+)"/g)].map((x) => ({ q: +x[1], u: x[2] })).sort((a, b) => b.q - a.q);
+      if (files[0]) { const f = files[0].u; return { url: /\.mp4(\?|#|$)/i.test(f) ? f : f + "#.mp4", kind: "file", via: "vk", ref: "https://vk.com" }; }
+      const hls = (t.match(/"hls(?:_ondemand)?"\s*:\s*"(https?:[^"]+)"/) || [])[1];
+      if (hls) return { url: /\.m3u8(\?|#|$)/i.test(hls) ? hls : hls + "#.m3u8", kind: "hls", via: "vk", ref: "https://vk.com" };
+      return null;
+    },
+  },
   { // Krakenfiles: /view/<id>/file.html atau /embed-video/<id> → halaman embed berisi <source src="//…"> / data-src
     test: /(^|\.)krakenfiles\.com$/i,
     async run(u) {

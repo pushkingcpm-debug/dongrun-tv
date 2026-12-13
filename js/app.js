@@ -1119,13 +1119,14 @@
       // v83: hasil resolve disimpan 20 minit di peranti → episod yang pernah dibuka terus dapat fail langsung (tanpa tunggu server)
       const resolveOne = (embed) => {
         const ck = "dr:rs:" + embed;
-        try { const c = JSON.parse(localStorage.getItem(ck) || "null"); if (c && c.u && Date.now() - c.t < 20 * 60 * 1000) { (window.DR_REFS = window.DR_REFS || {})[c.u] = c.r || ""; return Promise.resolve(c.u); } } catch (_) {}
+        const markVK = (x) => { (window.DR_VK = window.DR_VK || {})[x] = 1; try { (window.DR_VK)[Sanka.fixStream(R.fixUrl(x))] = 1; } catch (_) {} };
+        try { const c = JSON.parse(localStorage.getItem(ck) || "null"); if (c && c.u && Date.now() - c.t < 20 * 60 * 1000) { (window.DR_REFS = window.DR_REFS || {})[c.u] = c.r || ""; if (c.v === "vk") markVK(c.u); return Promise.resolve(c.u); } } catch (_) {}
         return fetch(RBASE + "/api/resolve?u=" + encodeURIComponent(embed), { signal: AbortSignal.timeout(6000) })
           .then((r) => (r.ok ? r.json() : null))
-          .then((j) => { if (j && j.ok && j.url) { (window.DR_REFS = window.DR_REFS || {})[j.url] = j.ref || ""; try { localStorage.setItem(ck, JSON.stringify({ u: j.url, r: j.ref || "", t: Date.now() })); } catch (_) {} return j.url; } return null; })
+          .then((j) => { if (j && j.ok && j.url) { (window.DR_REFS = window.DR_REFS || {})[j.url] = j.ref || ""; if (j.via === "vk") markVK(j.url); try { localStorage.setItem(ck, JSON.stringify({ u: j.url, r: j.ref || "", v: j.via || "", t: Date.now() })); } catch (_) {} return j.url; } return null; })
           .catch(() => null);
       };
-      const resolveEach = servers.filter((x) => !DongRunPlayer.isDirect(x.url) && !Sanka.isVK(x.url)).slice(0, 5).map((x) => resolveOne(x.url));
+      const resolveEach = servers.filter((x) => !DongRunPlayer.isDirect(x.url)).slice(0, 5).map((x) => resolveOne(x.url));
       const resolveP = Promise.all(resolveEach).then((l) => l.filter(Boolean));
       // v83: fail langsung dari /api/resolve naik SERTA-MERTA bila siap — tak lagi menunggu pencarian sumber kembar (boleh sampai >10s)
       const normU = (arr) => [...new Set((arr || []).map((u) => Sanka.fixStream(R.fixUrl(u))).filter(Boolean))];
@@ -1133,7 +1134,7 @@
       const twinP = API.extraServers(epSlug, title, epNo).catch(() => []).then(normU).catch(() => []);
       // v61: terus buka server pertama (tiada skrin tunggu); fail langsung dari sumber kembar menyusul & naik taraf senyap di bawah
       // v85: tiada lagi tukar player di tengah jalan. Kalau server pertama cuma iframe, tunggu fail langsung (maks 4s) SEBELUM papar apa-apa.
-      let holding = servers.length > 0 && !DongRunPlayer.isDirect(servers[0].url) && !Sanka.isVK(servers[0].url) && resolveEach.length > 0; // v92: VK = server utama, terus dibuka tanpa tunggu
+      let holding = servers.length > 0 && !DongRunPlayer.isDirect(servers[0].url) && resolveEach.length > 0; // v95: VK pun ditunggu resolve dahulu (fail langsung VK → pemain DongRun penuh); gagal → iframe VK
       if (holding) document.getElementById("player").insertAdjacentHTML("afterbegin", R.loading("Menyediakan video…"));
       else if (servers.length) setSource(servers[0].url);
       // v54: belajar server mana yang jalan di peranti ini → host yang ditinggalkan <25 dtk dianggap gagal, yang dipilih manual dianggap baik
@@ -1229,7 +1230,8 @@
       twinP.then((m) => finalize_done.then(() => applyFresh(m))).catch(() => {});
       if (holding) {
         const firstDirect = Promise.any(resolveEach.map((p) => p.then((u) => u || Promise.reject()))).catch(() => null);
-        Promise.race([firstDirect, sleep(4000)]).then((u) => {
+        const lead = Sanka.isVK(servers[0].url) ? resolveEach[0] : firstDirect; // server pertama VK → tunggu resolve VK itu sendiri (bukan hos lain)
+        Promise.race([lead, sleep(Sanka.isVK(servers[0].url) ? 6000 : 4000)]).then((u) => {
           holding = false;
           if (my !== nav) return;
           if (u) applyFresh(normU([u]));
