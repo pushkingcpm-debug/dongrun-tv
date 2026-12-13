@@ -258,12 +258,12 @@
     if (e && e.terminal) return false;
     const h = location.hash, now = Date.now(), r = retryLog.get(h);
     const rec = r && now - r.t < 90000 ? r : { n: 0, t: now };
-    const max = opt.max || (e && e.blocked ? 1 : 3);
+    const max = opt.max || 1; // v84: ulang senyap sekali sahaja, kemudian terus tunjuk ralat + "Coba lagi"
     if (rec.n >= max) return false;
     rec.n++; retryLog.set(h, rec);
     const my = nav;
     app.innerHTML = R.loading("Masih menyambung… (" + rec.n + "/" + max + ")");
-    setTimeout(() => { if (my === nav) route(); }, opt.wait || (e && e.blocked ? 6000 : [2000, 4000, 7000][rec.n - 1]));
+    setTimeout(() => { if (my === nav) route(); }, opt.wait || (e && e.blocked ? 6000 : 1500));
     return true;
   }
   window.addEventListener("dr:retry", () => { retryLog.delete(location.hash); route(); });
@@ -601,8 +601,19 @@
     setTab("explore"); mode("");
     app.innerHTML = `${R.pageHead("Hasil Pencarian")}<form class="searchbar" id="exSearch"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg><input id="exInput" type="search" value="${R.esc(q)}" placeholder="Cari donghua & anime..."></form><div id="sr">${R.loading("Mencari…")}</div>`;
     bindExSearch(new URLSearchParams());
+    // v75: Serial (ada episode) dan Movie dipisah jadi dua bahagian
+    const isMovie = (i) => /movie|film/i.test((i.type || "") + " " + (i.format || ""));
+    const section = (title, items) => (items.length ? `<div class="sec-head"><h2>${R.esc(title)} <small class="muted">(${items.length})</small></h2></div>${R.grid(items)}` : "");
+    const render = (data, pending) => {
+      const el = document.getElementById("sr"); if (!el || my !== nav) return;
+      const movies = data.filter(isMovie), series = data.filter((i) => !isMovie(i));
+      el.innerHTML = data.length
+        ? `<p class="muted">${data.length} judul untuk “${R.esc(q)}”${pending ? " · masih mencari sumber lain…" : ""}</p>${section("Serial", series)}${section("Movie", movies)}`
+        : `<p class="muted">0 judul untuk “${R.esc(q)}”</p>${R.empty("Tidak ada judul yang cocok.")}`;
+    };
     try {
-      let data = await API.search(q);
+      // v78: hasil tampil progresif begitu satu sumber siap (tak perlu tunggu sumber paling lambat)
+      let data = await API.search(q, { strict: true, onPart: (d) => { if (d.length) render(d, true); } });
       // nama lain: cari juga dengan judul asli
       const NAME = "The Sovereign of All Realms", ALT = ["Wan Jie Du Zun", "Ten Thousand Worlds"];
       if (normT(q).includes("sovereignofall")) {
@@ -614,15 +625,13 @@
         data = renamed.concat(data.filter((i) => !slugs.has(i.slug)));
       }
       if (my !== nav) return;
-      // v75: dulu Movie dicampur rata dengan serial/donghua dalam satu grid — susah dibedakan sekilas pandang.
-      // Sekarang dipisah jadi dua bahagian: Serial (ada episode) dan Movie (sekali tayang), masing² dengan tajuk sendiri.
-      const isMovie = (i) => /movie|film/i.test((i.type || "") + " " + (i.format || ""));
-      const movies = data.filter(isMovie), series = data.filter((i) => !isMovie(i));
-      const section = (title, items) => (items.length ? `<div class="sec-head"><h2>${R.esc(title)} <small class="muted">(${items.length})</small></h2></div>${R.grid(items)}` : "");
-      document.getElementById("sr").innerHTML = `<p class="muted">${data.length} judul untuk “${R.esc(q)}”</p>${section("Serial", series)}${section("Movie", movies)}` || R.empty("Tidak ada judul yang cocok.");
-      if (!data.length) document.getElementById("sr").innerHTML = `<p class="muted">0 judul untuk “${R.esc(q)}”</p>${R.empty("Tidak ada judul yang cocok.")}`;
+      render(data, false);
       done();
-    } catch (e) { if (my !== nav) return; document.getElementById("sr").innerHTML = R.error(e.message); }
+    } catch (e) {
+      if (my !== nav) return;
+      const el = document.getElementById("sr");
+      if (el) { el.innerHTML = R.error(e && e.message); }
+    }
   }
 
   // ---------- DETAIL ----------
@@ -871,9 +880,18 @@
       const withApi = (u) => (/dailymotion\.com/.test(u) && !/api=/.test(u) ? u + (u.includes("?") ? "&" : "?") + "api=postMessage" : u);
       // v76: label server dipermudah — tiada lagi nama sumber/jenama ("ArtPlayer", "DONGRUN Server N") yang terdedah ke pengguna.
       // Slot pertama (server utama / custom) sentiasa dipanggil "DR"; selebihnya sekadar nombor polos 1, 2, 3, …
-      const srvName = (i) => (i === 0 ? "DR" : String(i));
+      // v79: nama "DR 1, DR 2, DR 3…". Nama TETAP melekat pada URL-nya sebaik ada percubaan gagal / pengguna memilih sendiri,
+      // supaya urutan senarai berubah (yang gagal ke belakang, server baharu naik) tidak lagi menukar "DR 1" ke server lain.
+      // Sebelum itu (belum ada yang dimainkan/gagal) nama mengikut kedudukan, jadi senarai selalu DR 1, DR 2, DR 3 berurutan.
+      const labelOf = new Map(), badUrls = new Set(); let frozen = false;
+      const relabel = () => {
+        if (!frozen) { labelOf.clear(); servers.forEach((s, i) => labelOf.set(s.url, i + 1)); return; }
+        let n = Math.max(0, ...labelOf.values());
+        servers.forEach((s) => { if (!labelOf.has(s.url)) labelOf.set(s.url, ++n); });
+      };
+      const srvName = (i) => { if (!labelOf.size || (servers[i] && !labelOf.has(servers[i].url))) relabel(); return "DR " + ((servers[i] && labelOf.get(servers[i].url)) || i + 1); };
       const qOf = (u) => { const m = String(u).match(/(?:^|[^\d])(2160|1440|1080|720|480|360)p?(?:[^\d]|$)/); return m ? m[1] + "p" : ""; };
-      const srvOpts = () => servers.map((s, i) => `<option value="${i}">${srvName(i)}${qOf(s.url) ? " • " + qOf(s.url) : ""}</option>`).join("");
+      const srvOpts = () => { relabel(); return servers.map((s, i) => `<option value="${i}">${srvName(i)}${qOf(s.url) ? " • " + qOf(s.url) : ""}${badUrls.has(s.url) ? " ✕" : ""}</option>`).join(""); };
       const syncSrv = () => { const sel = document.getElementById("srvSel"), l = document.getElementById("srvLbl"); if (!sel || !l) return; const i = +sel.value || 0, q = servers[i] ? qOf(servers[i].url) : ""; l.textContent = srvName(i) + (q ? " • " + q : ""); };
 
       if (seriesSlug && sd) S.addHistory({ slug: seriesSlug, title: sd.title, image, episode: epNo, episodeSlug: epSlug });
@@ -1026,29 +1044,18 @@
         killPlayer(); playerBox.querySelector(".p-blocked")?.remove(); playerBox.classList.remove("is-art");
         const bx = document.createElement("div"); bx.className = "p-blocked";
         bx.innerHTML = `<b>Video belum bisa diputar</b><span>Server sedang sibuk. Coba lagi — biasanya berhasil setelah beberapa detik.</span><button type="button" class="btn btn-red p-open">Coba lagi</button>${servers[0] ? `<a class="p-try" target="_blank" rel="noopener" href="${R.esc(servers[0].url)}">Buka di Tab Baru</a>` : ""}`;
-        bx.querySelector(".p-open").onclick = () => { failed.clear(); bx.remove(); const sel = document.getElementById("srvSel"); if (sel) sel.value = "0"; syncSrv(); if (servers[0]) setSource(servers[0].url); };
+        bx.querySelector(".p-open").onclick = () => { failed.clear(); badUrls.clear(); bx.remove(); const sel = document.getElementById("srvSel"); if (sel) sel.value = "0"; syncSrv(); if (servers[0]) setSource(servers[0].url); };
         playerBox.appendChild(bx);
       };
       const failover = (url, id) => {
         if (mini) return closeMini();
         if (id !== nav2) return;
         failed.add(url); // v57: pindah senyap, cuba setiap server sekali
-        try { // v69: tunjuk sebab (host + alasan) + pautan diagnosa, supaya jelas kenapa Server 1 (ArtPlayer) tak dipakai
-          const lf = JSON.parse(localStorage.getItem("dr:lastfail") || "null");
-          const why = lf && lf.u === url ? lf.e : "gagal diputar";
-          const hint = document.querySelector(".w-hint");
-          let el = document.getElementById("failInfo");
-          if (!el && hint) { el = document.createElement("p"); el.id = "failInfo"; el.className = "muted w-hint"; hint.after(el); }
-          if (el) {
-            const i = servers.findIndex((x) => x.url === url);
-            // v76: label gagal pun ikut nama ringkas (DR / nombor) — hostname sebenar tidak dipaparkan lagi
-            el.innerHTML = `Server ${R.esc(srvName(Math.max(0, i)))} gagal (${R.esc(String(why).slice(0, 60))}). <a class="lnk" target="_blank" rel="noopener" href="/api/stream?u=${encodeURIComponent(url)}&dbg=1">Cek sebab</a> · <a class="lnk" href="#" id="failCopy">Salin</a>`;
-            el.querySelector("#failCopy").onclick = (ev) => { ev.preventDefault(); try { navigator.clipboard.writeText(url + " | " + why); toast("Disalin"); } catch (_) {} };
-          }
-        } catch (_) {}
+        frozen = true; badUrls.add(url); // v79: kunci nama server supaya "DR N" yang gagal tidak berpindah ke server lain
+        // v81: mesej "Server DR N gagal … Cek sebab · Salin" dibuang — pindah ke server seterusnya secara senyap
         const ni = servers.findIndex((s) => !failed.has(s.url));
         if (ni < 0) return allFailed();
-        const sel = document.getElementById("srvSel"); if (sel) sel.value = String(ni);
+        const sel = document.getElementById("srvSel"); if (sel) { sel.innerHTML = srvOpts(); sel.value = String(ni); } // v79: tanda ✕ pada yang gagal
         syncSrv(); trackSwitch(servers[ni].url); setSource(servers[ni].url);
       };
       // sumber langsung (.m3u8/.mp4) → pemain custom; selain itu (embed) → iframe
@@ -1104,16 +1111,30 @@
       // God Emperor) tidak pernah dicuba sama sekali → terus kena kad "tidak bisa diputar di sini". Sekarang
       // host begitu TETAP dicuba lewat resolve; kalau berjaya dapat fail .m3u8/.mp4 langsung, ArtPlayer main
       // terus dan kad blokir itu tidak muncul sama sekali.
-      const resolveP = Promise.all(servers.filter((x) => !DongRunPlayer.isDirect(x.url)).slice(0, 5).map((x) =>
-        fetch(RBASE + "/api/resolve?u=" + encodeURIComponent(x.url), { signal: AbortSignal.timeout(6000) })
-          .then((r) => (r.ok ? r.json() : null)).then((j) => { if (j && j.ok && j.url) { (window.DR_REFS = window.DR_REFS || {})[j.url] = j.ref || ""; return j.url; } return null; }).catch(() => null))).then((l) => l.filter(Boolean));
-      const moreP = Promise.all([API.extraServers(epSlug, title, epNo).catch(() => []), resolveP]).then(([a, b]) => [...new Set([...b, ...a].map((u) => Sanka.fixStream(R.fixUrl(u))).filter(Boolean))]).catch(() => []);
+      // v83: hasil resolve disimpan 20 minit di peranti → episod yang pernah dibuka terus dapat fail langsung (tanpa tunggu server)
+      const resolveOne = (embed) => {
+        const ck = "dr:rs:" + embed;
+        try { const c = JSON.parse(localStorage.getItem(ck) || "null"); if (c && c.u && Date.now() - c.t < 20 * 60 * 1000) { (window.DR_REFS = window.DR_REFS || {})[c.u] = c.r || ""; return Promise.resolve(c.u); } } catch (_) {}
+        return fetch(RBASE + "/api/resolve?u=" + encodeURIComponent(embed), { signal: AbortSignal.timeout(6000) })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j) => { if (j && j.ok && j.url) { (window.DR_REFS = window.DR_REFS || {})[j.url] = j.ref || ""; try { localStorage.setItem(ck, JSON.stringify({ u: j.url, r: j.ref || "", t: Date.now() })); } catch (_) {} return j.url; } return null; })
+          .catch(() => null);
+      };
+      const resolveEach = servers.filter((x) => !DongRunPlayer.isDirect(x.url)).slice(0, 5).map((x) => resolveOne(x.url));
+      const resolveP = Promise.all(resolveEach).then((l) => l.filter(Boolean));
+      // v83: fail langsung dari /api/resolve naik SERTA-MERTA bila siap — tak lagi menunggu pencarian sumber kembar (boleh sampai >10s)
+      const normU = (arr) => [...new Set((arr || []).map((u) => Sanka.fixStream(R.fixUrl(u))).filter(Boolean))];
+      const resolvedP = resolveP.then(normU).catch(() => []);
+      const twinP = API.extraServers(epSlug, title, epNo).catch(() => []).then(normU).catch(() => []);
       // v61: terus buka server pertama (tiada skrin tunggu); fail langsung dari sumber kembar menyusul & naik taraf senyap di bawah
-      if (servers.length && !curUrl) setSource(servers[picked ? +document.getElementById("srvSel").value : 0].url);
+      // v85: tiada lagi tukar player di tengah jalan. Kalau server pertama cuma iframe, tunggu fail langsung (maks 4s) SEBELUM papar apa-apa.
+      let holding = servers.length > 0 && !DongRunPlayer.isDirect(servers[0].url) && resolveEach.length > 0;
+      if (holding) document.getElementById("player").insertAdjacentHTML("afterbegin", R.loading("Menyediakan video…"));
+      else if (servers.length) setSource(servers[0].url);
       // v54: belajar server mana yang jalan di peranti ini → host yang ditinggalkan <25 dtk dianggap gagal, yang dipilih manual dianggap baik
       let srcSince = Date.now();
       const trackSwitch = (toUrl) => { if (curUrl && curUrl !== toUrl && Date.now() - srcSince < 25000 && !DongRunPlayer.isDirect(curUrl)) Sanka.noteServer(curUrl, false); if (picked) Sanka.noteServer(toUrl, true); srcSince = Date.now(); };
-      document.getElementById("srvSel").addEventListener("change", (e) => { picked = true; syncSrv(); const s = servers[+e.target.value]; if (s) { trackSwitch(s.url); setSource(s.url); } });
+      document.getElementById("srvSel").addEventListener("change", (e) => { picked = true; frozen = true; syncSrv(); const s = servers[+e.target.value]; if (s) { trackSwitch(s.url); setSource(s.url); } });
       document.getElementById("wNav").addEventListener("click", async (ev) => {
         if (!ev.target.closest("#fsBtn")) return;
         if (livePlayer) return livePlayer.toggleFs();
@@ -1159,6 +1180,7 @@
         // v40: fail langsung tidak dibuang walau cek no-cors gagal (sering kena CORS/Referer padahal tetap boleh diputar) — dicuba dulu, gagal → server berikut
         let list = uniq.filter((u, i) => ok[i] || Sanka.isDirect(u));
         if (!list.length) list = uniq; // tidak ada yang terverifikasi → pertahankan semua
+        servers.forEach((x) => { if (!list.includes(x.url)) list.push(x.url); }); // v83: server yang naik semasa pengesahan (fail langsung) jangan hilang
         list = list.map((u, i) => [u, i]).sort((x, y) => Sanka.rankStream(x[0]) - Sanka.rankStream(y[0]) || x[1] - y[1]).map((x) => x[0]); // yang menolak iframe di belakang
         list = [...list.filter((u) => !failed.has(u)), ...list.filter((u) => failed.has(u))]; // yang sudah gagal ke belakang
         const prevMain = curUrl || (servers[0] && servers[0].url);
@@ -1175,11 +1197,10 @@
         if (!picked && betterThanCurrent(servers[0].url)) setSource(servers[0].url);
       };
       // jangan ganggu tontonan: tukar sendiri hanya untuk naik taraf ke fail langsung atau keluar dari server yang tak boleh dimuat
-      const betterThanCurrent = (u) => u !== curUrl && (!curUrl || (Sanka.isDirect(u) && !Sanka.isDirect(curUrl)) || (isBlocked(curUrl) && !isBlocked(u)));
+      const betterThanCurrent = (u) => !holding && u !== curUrl && (!curUrl || (isBlocked(curUrl) && !isBlocked(u))); // v85: iframe yang sudah jalan tidak diganti
       syncSrv();
       // v55: tambah server dari sumber kembar (Anichin ↔ Donghub) tanpa melengahkan pemutar
-      finalize(servers.map((x) => x.url)).then(async () => {
-        const more = await moreP;
+      const applyFresh = (more) => {
         const sel = document.getElementById("srvSel");
         if (my !== nav || !sel) return;
         const fresh = more.filter((u) => !servers.some((s) => s.url === u));
@@ -1197,7 +1218,19 @@
         const chosen = sel.value;
         fresh.forEach((u) => servers.push({ url: u }));
         sel.innerHTML = srvOpts(); sel.value = chosen; syncSrv();
-      }).catch(() => {});
+      };
+      const finalize_done = finalize(servers.map((x) => x.url)).catch(() => {});
+      resolvedP.then(applyFresh).catch(() => {}); // v83: terus, tanpa tunggu finalize / sumber kembar
+      twinP.then((m) => finalize_done.then(() => applyFresh(m))).catch(() => {});
+      if (holding) {
+        const firstDirect = Promise.any(resolveEach.map((p) => p.then((u) => u || Promise.reject()))).catch(() => null);
+        Promise.race([firstDirect, sleep(4000)]).then((u) => {
+          holding = false;
+          if (my !== nav) return;
+          if (u) applyFresh(normU([u]));
+          if (!curUrl && servers[0]) { const sel = document.getElementById("srvSel"); if (sel) sel.value = "0"; syncSrv(); setSource(servers[0].url); }
+        });
+      }
       done();
     } catch (e) { if (my !== nav || quietRetry(e)) return; app.innerHTML = R.pageHead("Nonton") + R.error(e.message); }
   }

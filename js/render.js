@@ -49,11 +49,22 @@ const DongRunRender = (() => {
   function viaProxy(u) { return /^https?:\/\//i.test(u) ? "/api/img?u=" + encodeURIComponent(u) : u; }
   function viaExt(u) { return /^https?:\/\//i.test(u) ? EXTP + "/api/img?u=" + encodeURIComponent(u) : u; }
   // <img> that never stays blank: direct → proxy → series detail image → placeholder
+  // v82: poster HD — banyak sumber memberi versi kecil (WordPress "-300x450.jpg", Jetpack/weserv "?resize=…&w=…").
+  // Buang penanda saiz supaya dapat fail asal; kalau versi HD tak wujud (404), imgFail jatuh balik ke URL asal (data-thumb).
+  function hd(u) {
+    u = String(u || "");
+    if (!/^https?:\/\//i.test(u)) return u;
+    try {
+      const x = new URL(u.replace(/-\d{2,4}x\d{2,4}(?=\.(?:jpe?g|png|webp)(?:$|[?#]))/i, ""));
+      ["resize", "fit", "w", "h", "width", "height"].forEach((k) => x.searchParams.delete(k));
+      return x.href;
+    } catch (_) { return u; }
+  }
   function pic(item, cls = "") {
     const thumb = imgOf(item);
-    const src = thumb;
+    const src = hd(thumb);
     const slug = item && item.slug ? esc(item.slug) : "";
-    return `<img class="${cls}" ${src ? `src="${esc(src)}" data-orig="${esc(src)}" data-thumb="${esc(thumb)}"` : `src="${PLACEHOLDER}" data-need="1"`} data-slug="${slug}" data-title="${esc((item && item.title) || "")}" alt="${esc((item && item.title) || "")}" decoding="async" referrerpolicy="no-referrer" onerror="DongRunRender.imgFail(this)">`;
+    return `<img class="${cls}" ${src ? `src="${esc(src)}" data-orig="${esc(src)}" data-thumb="${esc(thumb)}"` : `src="${PLACEHOLDER}" data-need="1"`} data-slug="${slug}" data-title="${esc((item && item.title) || "")}" alt="${esc((item && item.title) || "")}" decoding="async" loading="${/hero|d-full|d-poster|d-bg/.test(cls) ? "eager" : "lazy"}" referrerpolicy="no-referrer" onerror="DongRunRender.imgFail(this)">`;
   }
   // 2 lapis cadangan terakhir: halaman detail (donghive/animexin) → cari judul sama di Animexin
   const detailCache = new Map();
@@ -137,7 +148,13 @@ const DongRunRender = (() => {
     const t = /upcoming/i.test(item.status || "") ? "UPCOMING" : DongRunAPI.isAnime(item.slug) ? "ANIME" : "DONGHUA";
     return `<span class="st st-unknown">${t}</span>`;
   }
-  const epNum = (v) => { const m = String(v == null ? "" : v).match(/\d+(\.\d+)?/); return m && parseFloat(m[0]) > 0 ? m[0] : ""; };
+  // v82: utamakan nombor selepas "Ep/Episode/S2E" — dulu nombor PERTAMA dalam teks diambil ("Season 2 Episode 5" jadi "Ep 2" yang salah)
+  const epNum = (v) => {
+    const s = String(v == null ? "" : v);
+    const k = s.match(/(?:\bep(?:isode|s)?\.?\s*|\bs\d+\s*e)(\d+(?:\.\d+)?)/i);
+    const n = k ? k[1] : (s.match(/\d+(\.\d+)?/) || [])[0];
+    return n && parseFloat(n) > 0 ? n : "";
+  };
   function epTag(item) {
     const n = epNum(item.latestEpisode) || epNum(item.episodeCount);
     if (n) return `<span class="ep-pill">Ep ${n}</span>`;
@@ -170,13 +187,13 @@ const DongRunRender = (() => {
         const tries = +(el.dataset.retry || 0);
         if (tries < 3 && el.isConnected) { el.dataset.retry = String(tries + 1); queue.push(el); await new Promise((r) => setTimeout(r, 900 * (tries + 1))); }
       }
-      await new Promise((r) => setTimeout(r, 700));
+      await new Promise((r) => setTimeout(r, 300)); // v82: jeda 700 → 300ms
     }
   }
   async function pump() { // v57: dua serentak
     if (filling) return;
     filling = true;
-    await Promise.all([worker(), worker()]);
+    await Promise.all([worker(), worker(), worker()]); // v82: 2 → 3 serentak
     filling = false;
   }
   function fillMissing(root) {
@@ -184,7 +201,7 @@ const DongRunRender = (() => {
     io = io || new IntersectionObserver((es) => {
       es.forEach((x) => { if (x.isIntersecting) { io.unobserve(x.target); queue.push(x.target); } });
       pump();
-    }, { rootMargin: "300px" });
+    }, { rootMargin: "900px" }); // v82: isi lencana lebih awal sebelum kad masuk skrin
     root.querySelectorAll("a[data-fill]:not([data-seen])").forEach((a) => {
       a.dataset.seen = "1";
       if (a.querySelector(".st-unknown") || a.querySelector(".ep-pill").textContent === "Ep —") io.observe(a);

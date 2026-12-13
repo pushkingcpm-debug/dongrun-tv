@@ -74,7 +74,7 @@ const DongRunPlayer = (() => {
     let hls = null;
     const startHls = (video, url, a) => {
       if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
-      hls = new Hls({ maxBufferLength: 40, enableWorker: true, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3 });
+      hls = new Hls({ maxBufferLength: 40, startFragPrefetch: true, enableWorker: true, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3 });
       if (a) a.hls = hls;
       hls.loadSource(url);
       hls.attachMedia(video);
@@ -137,12 +137,11 @@ const DongRunPlayer = (() => {
         const why = String((err && (err.message || err.details || err.type)) || err || "gagal");
         console.warn("[DongRun] sumber gagal:", o.url, why);
         localStorage.setItem("dr:lastfail", JSON.stringify({ u: o.url, e: why, t: Date.now() }));
-        toast("Server gagal: " + new URL(o.url).host + " · " + why.slice(0, 40));
       } catch (_) {}
       o.onError && o.onError(err);
     }
     // sumber yang "diam" (tiada metadata dalam 20 dtk) dianggap gagal juga
-    function arm() { clearTimeout(stallT); stallT = setTimeout(() => { if (!started && !dead) failOver(new Error("timeout")); }, 20000); }
+    function arm() { clearTimeout(stallT); stallT = setTimeout(() => { if (!started && !dead) failOver(new Error("timeout")); }, 8000); } // v81: 20s → 12s (langsung) + 12s (laluan alternatif); dulu sampai 40s sebelum pindah server
 
     // ---------- UI ----------
     const ui = document.createElement("div");
