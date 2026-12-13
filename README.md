@@ -1,3 +1,28 @@
+## v68 — Sanka Anime (Oploverz + Animekuindo) DIBUANG
+- Semua anime kini dari senplay: **Otakudesu → Animasu → Winbu** (senarai Anime/Tamat/Baru/Popular/Movie, genre, jadual = Animasu, carian, episod + resolver Server 1).
+- **Sanka Donghua (Anichin, Donghub) tetap ada** — tak diubah.
+- Tiada lagi panggilan ke `/oploverz` atau `/animekuindo` (diuji: 0 panggilan).
+- Slug lama `anime~`/`kuindo~` (riwayat/watchlist): episod terus dicari di senplay lewat tajuk dari slug; halaman detail tunjuk mesej "sumber lama dibuang, cari lagi". Kod PATHS lama dibiarkan (tak dipanggil).
+
+## v67 — anime: Otakudesu + Animasu + Winbu (senplay) + resolver
+**Deploy semula ke Vercel** (api/senplay.js membenarkan 3 penyedia baharu).
+- Tiga sumber anime: Otakudesu (`otk~`), Animasu (`asu~`), Winbu (`wnb~`) — lewat proksi `/senplay/*`. Tab Jelajah: Otakudesu/Animasu (+Ongoing), Winbu (+Popular). Carian turut menambah judul yang belum ada dari sumber lain.
+- **Resolver untuk anime**: episod Oploverz/Animekuindo yang kosong ("Sumber video tidak tersedia") atau hanya iframe → cari tajuk+episod yang sama di 3 penyedia → `/episode/:slug/stream` → fail langsung jadi Server 1 (ArtPlayer). Padanan ketat (tajuk + musim/Part mesti sama) supaya tak salah episod; kalau tak jumpa, tak ada yang berubah.
+- Laju: resolver dimulakan serentak sebaik percubaan pertama sumber utama kosong (tak menunggu 3 ulangan ±3.7s). Diuji dengan upstream palsu: 3.7s → 1.2s.
+- Belum diuji pada senplay sebenar. Diagnostik: `/api/health?sen=/otakudesu/anime/latest`.
+
+## v66 — laju: custom player (ArtPlayer) jadi Server 1 tanpa lambat
+- **Punca lambat (salah saya di v64)**: carian menunggu SEMUA penyedia (senplay boleh lambat / parameter salah = 5 percubaan berurutan); panggilan senplay turut antri di belakang gerbang Sanka (maks 2 serentak).
+- Carian: senplay dihad **3.5s** & jalan serentak — hasil sumber lain tak lagi menunggu.
+- senplay punya antrean rangkaian sendiri (tak antri di belakang Sanka).
+- Episod donghua (Anichin/Donghub): resolver senplay dimulakan **serentak** dengan permintaan episod (slug sama di Donghive & AnimeXin, plus cari tajuk), kembali sebaik **yang pertama** dapat fail langsung (+1.5s untuk yang lain), maks tunggu 5s → Server 1 terus ArtPlayer, bukan iframe dahulu lalu bertukar. Hasil di-memo 5 minit.
+- Anime (Oploverz/Animekuindo): TIADA resolver senplay (Donghive/AnimeXin ialah sumber donghua). "Sumber video tidak tersedia" = Sanka tak beri video untuk episod itu.
+
+## v65 — diagnosa "Mencuba laluan alternatif…"
+- `/api/stream?u=<url video>&dbg=1` → JSON: status/jenis tiap varian Referer (termasuk Referer senplay.web.id) — tanpa mengalirkan video.
+- Proksi `/api/stream` kini juga mencuba Referer `senplay.web.id` (atau `&ref=<origin>`).
+- Pemain: bila sumber gagal, toast tunjuk host + sebab, URL disimpan di `localStorage["dr:lastfail"]` dan console.
+
 ## v64 — senplay.web.id (Donghive + AnimeXin) + resolver
 **Wajib deploy semula ke Vercel** (fungsi baharu `api/senplay.js`, `vercel.json` berubah).
 - **Penyedia baharu**: Donghive (`/api/donghive/...`) dan AnimeXin (`/api/animexin/...`) dari https://senplay.web.id/donghua — lewat proksi same-origin `/senplay/*` (`api/senplay.js`; hanya dua penyedia itu dibenarkan).

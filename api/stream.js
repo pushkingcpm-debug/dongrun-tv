@@ -28,7 +28,22 @@ module.exports = async (req, res) => {
   const range = req.headers.range;
   const self = "/api/stream";
   // sebahagian host mahu Referer-nya sendiri, sebahagian menolak; sebahagian mahu Origin
-  const variants = [{ Referer: t.origin + "/", Origin: t.origin }, {}, { Referer: t.origin + "/" }];
+  // v65: sebahagian URL hasil resolver senplay terikat pada Referer senplay.web.id → dicuba juga (atau ikut ?ref=)
+  let ref = ""; try { ref = q.ref ? new URL(String(q.ref)).origin : ""; } catch (_) {}
+  const variants = [{ Referer: t.origin + "/", Origin: t.origin }, {}, { Referer: t.origin + "/" }, { Referer: (ref || "https://senplay.web.id") + "/", Origin: ref || "https://senplay.web.id" }];
+  // v65: /api/stream?u=<url>&dbg=1 → laporan JSON (status & jenis tiap varian Referer) tanpa mengalirkan video, untuk cari punca "Mencuba laluan alternatif…"
+  if (q.dbg) {
+    const rows = [];
+    for (let i = 0; i < variants.length; i++) {
+      try {
+        const r = await fetch(t.href, { headers: { "User-Agent": UA, Accept: "*/*", Range: "bytes=0-1023", ...variants[i] }, redirect: "follow", signal: AbortSignal.timeout(10000) });
+        const head = (await r.text()).slice(0, 120);
+        rows.push({ variant: Object.keys(variants[i]).join("+") || "tanpa-header", referer: variants[i].Referer || null, status: r.status, type: r.headers.get("content-type"), len: r.headers.get("content-length"), range: r.headers.get("accept-ranges"), head: /^#EXTM3U/.test(head) ? "#EXTM3U…" : head.replace(/[^\x20-\x7e]/g, "·") });
+      } catch (e) { rows.push({ variant: Object.keys(variants[i]).join("+") || "tanpa-header", error: String(e.message) }); }
+    }
+    res.setHeader("Cache-Control", "no-store"); res.status(200).json({ host: t.host, rows });
+    return;
+  }
   for (let i = 0; i < variants.length; i++) {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 12000);

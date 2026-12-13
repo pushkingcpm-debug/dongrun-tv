@@ -1,5 +1,5 @@
 // v64 — Vercel function: /senplay/* → https://senplay.web.id/api/*
-// Penyedia tambahan: Donghive (/donghive/...) dan AnimeXin (/animexin/...). Server mereka sudah mengurai (resolve) pautan hos video luar
+// Penyedia tambahan: Donghive, AnimeXin (donghua) + Otakudesu, Animasu, Winbu (anime). Server mereka sudah mengurai (resolve) pautan hos video luar
 // menjadi fail langsung (.m3u8 / .mp4) lewat /episode/:slug/stream — DongRun memakainya sebagai "Server 1" di pemain ArtPlayer.
 // Sama seperti api/sanka.js: header pelayar penuh, ulang dengan profil lain, tolak balasan "banned / challenge", cache CDN.
 const ORIGIN = "https://senplay.web.id/api";
@@ -46,7 +46,7 @@ module.exports = async (req, res) => {
   delete q.__p; delete q.path;
   if (segs.some((s) => s === ".." || s === ".")) { res.status(400).end("bad path"); return; }
   // hanya dua penyedia yang diizinkan (jangan jadi proksi terbuka ke seluruh API senplay)
-  if (!/^(donghive|animexin)$/.test(segs[0] || "")) { res.status(400).end("bad provider"); return; }
+  if (!/^(donghive|animexin|otakudesu|animasu|winbu)$/.test(segs[0] || "")) { res.status(400).end("bad provider"); return; }
   const path = "/" + segs.map((s) => encodeURIComponent(s)).join("/");
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(q)) [].concat(v).forEach((x) => qs.append(k, x));

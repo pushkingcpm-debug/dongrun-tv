@@ -17,7 +17,7 @@ module.exports = async (req, res) => {
   // v64: /api/health?sen=/donghive/manga/latest  atau  ?sen=/donghive/episode/<slug>/stream → status + struktur JSON senplay (untuk selaraskan pembaca respons)
   if (q.sen) {
     const path = String(q.sen);
-    if (!/^\/(donghive|animexin)\/[A-Za-z0-9_\-./~%?=&]*$/.test(path) || path.includes("..")) { res.status(400).json({ error: "laluan mesti /donghive/... atau /animexin/..." }); return; }
+    if (!/^\/(donghive|animexin|otakudesu|animasu|winbu)\/[A-Za-z0-9_\-./~%?=&]*$/.test(path) || path.includes("..")) { res.status(400).json({ error: "laluan mesti /donghive/... atau /animexin/..." }); return; }
     try {
       const r = await fetch("https://senplay.web.id/api" + path, { headers: { Accept: "application/json", "User-Agent": UA, Referer: "https://senplay.web.id/donghua" }, signal: AbortSignal.timeout(20000) });
       const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (_) {}

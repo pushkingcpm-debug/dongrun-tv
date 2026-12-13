@@ -132,6 +132,13 @@ const DongRunPlayer = (() => {
         return;
       }
       note(false);
+      // v65: tunjuk host + sebab gagal supaya jelas server mana yang bermasalah (dan simpan URL untuk /api/stream?u=…&dbg=1)
+      try {
+        const why = String((err && (err.message || err.details || err.type)) || err || "gagal");
+        console.warn("[DongRun] sumber gagal:", o.url, why);
+        localStorage.setItem("dr:lastfail", JSON.stringify({ u: o.url, e: why, t: Date.now() }));
+        toast("Server gagal: " + new URL(o.url).host + " · " + why.slice(0, 40));
+      } catch (_) {}
       o.onError && o.onError(err);
     }
     // sumber yang "diam" (tiada metadata dalam 20 dtk) dianggap gagal juga

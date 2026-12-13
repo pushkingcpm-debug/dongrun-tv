@@ -470,6 +470,7 @@
     { key: "latest", label: "Terbaru" }, { key: "ongoing", label: "Ongoing" }, { key: "completed", label: "Tamat" }, { key: "movie", label: "Movie" },
     { key: "hub-popular", label: "Popular" }, { key: "hub-latest", label: "Donghub" }, { key: "hub-genre", label: "Genre Donghub", href: "#/genre-hub" },
     { key: "dhv-latest", label: "Donghive" }, { key: "dhv-popular", label: "Donghive Popular" }, { key: "axn-latest", label: "AnimeXin" }, { key: "axn-popular", label: "AnimeXin Popular" },
+    { key: "otk-latest", label: "Otakudesu" }, { key: "otk-ongoing", label: "Otakudesu Ongoing" }, { key: "asu-latest", label: "Animasu" }, { key: "asu-ongoing", label: "Animasu Ongoing" }, { key: "wnb-latest", label: "Winbu" }, { key: "wnb-popular", label: "Winbu Popular" },
     { key: "az", label: "A–Z", href: "#/az/A" },
     { key: "anime", label: "Anime" }, { key: "anime-completed", label: "Anime Tamat" },
     { key: "anime-list", label: "Daftar Anime" }, { key: "kuindo-latest", label: "Anime Baru" }, { key: "kuindo-popular", label: "Anime Popular" }, { key: "kuindo-movie", label: "Anime Movie" }, { key: "anime-genre", label: "Genre Anime", href: "#/genre-anime" }, { key: "anime-jadwal", label: "Jadwal Anime", href: "#/schedule?s=anime" },
@@ -521,7 +522,7 @@
     page = Math.max(1, parseInt(page || "1", 10));
     setTab("explore"); mode("");
     const head = `${R.pageHead("Jelajah")}${R.chips(BROWSE_TABS, (t) => t.key === cat, tabHref, "scroll")}`;
-    if (cat === "anime" || cat === "anime-completed" || cat === "anime-list" || cat === "hub-popular" || cat === "hub-latest" || cat === "movie" || cat.startsWith("kuindo-") || cat.startsWith("dhv-") || cat.startsWith("axn-")) { // katalog Anime: auto-load sampai habis
+    if (cat === "anime" || cat === "anime-completed" || cat === "anime-list" || cat === "hub-popular" || cat === "hub-latest" || cat === "movie" || cat.startsWith("kuindo-") || cat.startsWith("dhv-") || cat.startsWith("axn-") || /^(otk|asu|wnb)-/.test(cat)) { // katalog Anime: auto-load sampai habis
       app.innerHTML = head + infiniteShell;
       infiniteList((p) => API.list(cat, p), EMPTY_MSG[cat]);
       return;
