@@ -345,7 +345,14 @@
   // v59: fail langsung (.mp4/.m3u8/Odcdn) SENTIASA di depan semua embed (jarak tier ≥ 200 > penalti belajar maks +60) → jadi Server 1 (ArtPlayer).
   // Embed yang terkenal "pause bila disentuh" (youtube.googleapis.com / youtube embed) di belakang embed biasa.
   const TOUCHY_EMBED = /(^|\.)youtube(-nocookie)?\.com$|youtube\.googleapis\.com/i;
-  const baseRank = (u) => (DIRECT.test(u) ? (/odcdn/i.test(hostOf(u)) ? 0 : 10) : isBadEmbed(u) ? 290 : TOUCHY_EMBED.test(hostOf(u)) ? 260 : goodHost(u) ? 220 : 230);
+  // v75: Pixeldrain tetap "fail langsung" (lebih baik dari semua embed) tapi diturunkan SEDIKIT di bawah
+  // fail langsung lain — unduhan anonim Pixeldrain memang dihadkan kelajuannya oleh hos itu sendiri, jadi
+  // video betul (tidak salah tajuk) tapi lambat buffer. Blogger/Kraken/MEGA/Odcdn biasanya lebih laju.
+  const SLOW_DIRECT = /pdrain|pixeldrain/i;
+  const baseRank = (u) => {
+    if (DIRECT.test(u)) { const h = hostOf(u); return /odcdn/i.test(h) ? 0 : SLOW_DIRECT.test(h) ? 15 : 10; }
+    return isBadEmbed(u) ? 290 : TOUCHY_EMBED.test(hostOf(u)) ? 260 : goodHost(u) ? 220 : 230;
+  };
   function rankStream(u) {
     let r = baseRank(u);
     const rec = readStats()[hostOf(u)];

@@ -160,7 +160,10 @@ const DongRunRender = (() => {
         });
       } catch (e) {
         if (e && e.blocked) pauseUntil = Date.now() + 8000; // v61: jeda 8s, bukan henti terus
-        if (!el.dataset.retry && el.isConnected) { el.dataset.retry = "1"; queue.push(el); } // cuba sekali lagi
+        // v75: dulu hanya 1 percubaan ulang — kalau gagal 2x (lazim bila sumber sibuk), lencana kekal "Ep —"
+        // selama-lamanya walau data sebenarnya ada. Sekarang cuba sampai 3x dengan jeda makin panjang.
+        const tries = +(el.dataset.retry || 0);
+        if (tries < 3 && el.isConnected) { el.dataset.retry = String(tries + 1); queue.push(el); await new Promise((r) => setTimeout(r, 900 * (tries + 1))); }
       }
       await new Promise((r) => setTimeout(r, 700));
     }

@@ -600,7 +600,13 @@
         data = renamed.concat(data.filter((i) => !slugs.has(i.slug)));
       }
       if (my !== nav) return;
-      document.getElementById("sr").innerHTML = `<p class="muted">${data.length} judul untuk “${R.esc(q)}”</p>${R.grid(data)}`;
+      // v75: dulu Movie dicampur rata dengan serial/donghua dalam satu grid — susah dibedakan sekilas pandang.
+      // Sekarang dipisah jadi dua bahagian: Serial (ada episode) dan Movie (sekali tayang), masing² dengan tajuk sendiri.
+      const isMovie = (i) => /movie|film/i.test((i.type || "") + " " + (i.format || ""));
+      const movies = data.filter(isMovie), series = data.filter((i) => !isMovie(i));
+      const section = (title, items) => (items.length ? `<div class="sec-head"><h2>${R.esc(title)} <small class="muted">(${items.length})</small></h2></div>${R.grid(items)}` : "");
+      document.getElementById("sr").innerHTML = `<p class="muted">${data.length} judul untuk “${R.esc(q)}”</p>${section("Serial", series)}${section("Movie", movies)}` || R.empty("Tidak ada judul yang cocok.");
+      if (!data.length) document.getElementById("sr").innerHTML = `<p class="muted">0 judul untuk “${R.esc(q)}”</p>${R.empty("Tidak ada judul yang cocok.")}`;
       done();
     } catch (e) { if (my !== nav) return; document.getElementById("sr").innerHTML = R.error(e.message); }
   }
@@ -1069,7 +1075,13 @@
       // supaya ArtPlayer terus jadi Server 1, bukan iframe dahulu kemudian bertukar.
       // v63: embed (iframe) → minta /api/resolve cari fail langsung (.m3u8/.mp4); berjaya → naik jadi Server ArtPlayer, gagal → kekal iframe
       const RBASE = String(window.DR_PROXY || "").replace(/\/+$/, "");
-      const resolveP = Promise.all(servers.filter((x) => !DongRunPlayer.isDirect(x.url) && !isBlocked(x.url)).slice(0, 5).map((x) =>
+      // v75: dulu host yang menolak iframe (anichin/nunadrama/desustream) DIKECUALIKAN dari /api/resolve —
+      // padahal /api/resolve mengambil halaman dari SERVER (bukan iframe di browser pengguna), jadi sekatan
+      // 403 iframe itu tidak berlaku untuknya. Akibatnya judul yang semua servernya dari host itu (co. Supreme
+      // God Emperor) tidak pernah dicuba sama sekali → terus kena kad "tidak bisa diputar di sini". Sekarang
+      // host begitu TETAP dicuba lewat resolve; kalau berjaya dapat fail .m3u8/.mp4 langsung, ArtPlayer main
+      // terus dan kad blokir itu tidak muncul sama sekali.
+      const resolveP = Promise.all(servers.filter((x) => !DongRunPlayer.isDirect(x.url)).slice(0, 5).map((x) =>
         fetch(RBASE + "/api/resolve?u=" + encodeURIComponent(x.url), { signal: AbortSignal.timeout(12000) })
           .then((r) => (r.ok ? r.json() : null)).then((j) => { if (j && j.ok && j.url) { (window.DR_REFS = window.DR_REFS || {})[j.url] = j.ref || ""; return j.url; } return null; }).catch(() => null))).then((l) => l.filter(Boolean));
       const moreP = Promise.all([API.extraServers(epSlug, title, epNo).catch(() => []), resolveP]).then(([a, b]) => [...new Set([...b, ...a].map((u) => Sanka.fixStream(R.fixUrl(u))).filter(Boolean))]).catch(() => []);
