@@ -775,7 +775,7 @@ const DongRunAPI = (() => {
         try { const gEp = (/(?:episode|eps?)[-_ ]?(\d+(?:\.\d+)?)/i.exec(s) || [])[1] || "", gTitle = stripEp(s).replace(/-sub(?:title)?-indo.*$/i, "").replace(/-+/g, " ").trim(); // v67: sumber utama kosong → tebak dari slug
         const more = await this.extraServers(slug, (w && w.title) || gTitle, (w && w.episode) || gEp); if (more.length) w = { ...(w || { title: "", episode: "", slug: s, series: null, downloads: [] }), streams: more }; } catch (_) {}
       }
-      if (!w) { const err = new Error(lastE && lastE.terminal ? "Episode ini belum tersedia di sumber." : "Server video sedang sibuk. Coba lagi sebentar lagi."); err.blocked = lastE && lastE.blocked; err.terminal = lastE && lastE.terminal; throw err; }
+      if (!w) { const err = new Error(lastE && lastE.terminal ? "Episode ini belum tersedia di sumber." : "Episode ini gagal dimuat. Server mungkin sibuk, atau sumber tidak menyimpan episode ini. Coba lagi, atau pilih episode lain."); err.blocked = lastE && lastE.blocked; err.terminal = lastE && lastE.terminal; throw err; }
       let series = w.series && w.series.slug ? { slug: pre + w.series.slug, title: w.series.title } : null;
       if (!series) {
         const m = !anime && slugPrefixMatch(s, L);

@@ -353,7 +353,10 @@
     if (DIRECT.test(u)) { const h = hostOf(u); const q = /(?:^|\D)(360|480)p?(?:\D|$)/.test(u) ? 4 : /(?:^|\D)1080p?(?:\D|$)/.test(u) ? -1 : 0; return q + (/odcdn/i.test(h) ? 0 : SLOW_DIRECT.test(h) ? 15 : 10); } // v87: fail 360/480p di belakang
     return isBadEmbed(u) ? 290 : TOUCHY_EMBED.test(hostOf(u)) ? 260 : goodHost(u) ? 220 : 230;
   };
+  // v92: pemain VK (vk.com / vkvideo.ru) = SERVER UTAMA. Kalau episod ada sumber VK, ia sentiasa di depan semua (fail langsung & embed lain jadi cadangan).
+  const isVK = (u) => /(^|\.)(vk\.com|vk\.ru|vkvideo\.ru)$/i.test(hostOf(u));
   function rankStream(u) {
+    if (isVK(u)) return -1000;
     let r = baseRank(u);
     const rec = readStats()[hostOf(u)];
     if (rec && Date.now() - rec.t < STAT_TTL) { if (rec.bad >= 2 && rec.bad > rec.ok) r += 60; else if (rec.ok > 0 && rec.bad === 0) r -= 5; }
@@ -463,5 +466,5 @@
   }
   const noDup = (t) => String(t || "").replace(/^\s*(.{4,}?)(?:\s*[-–—:|]?\s*\1)+(?=$|\s|[(\[:–-])/i, "$1").trim();
   const clean = (f) => (...a) => { const o = f(...a); if (o && o.title) o.title = noDup(o.title); return o; };
-  return { cleanSynopsis, noDup, A, findEpisodes, fillEpisodeGaps, noteServer, isDirect, isHlsUrl, unwrapDirect, rankStream, streamLabel, isBadEmbed, fixStream, isObj, pick, slugOf, digits, normItem: clean(normItem), normList: (...a) => normList(...a).map((x) => ({ ...x, title: noDup(x.title) })), normDetail: clean(normDetail), normEpisodes, normWatch, normSchedule, findRows, allRows, pageInfo, fixUrl, DIRECT, EN };
+  return { cleanSynopsis, noDup, A, findEpisodes, fillEpisodeGaps, noteServer, isDirect, isHlsUrl, unwrapDirect, rankStream, isVK, streamLabel, isBadEmbed, fixStream, isObj, pick, slugOf, digits, normItem: clean(normItem), normList: (...a) => normList(...a).map((x) => ({ ...x, title: noDup(x.title) })), normDetail: clean(normDetail), normEpisodes, normWatch, normSchedule, findRows, allRows, pageInfo, fixUrl, DIRECT, EN };
 });

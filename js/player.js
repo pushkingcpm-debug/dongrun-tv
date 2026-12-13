@@ -29,6 +29,9 @@ const DongRunPlayer = (() => {
     sun: SVG(`<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>`),
     vol: SVG(`<path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>`),
     mute: SVG(`<path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M17 9l5 6M22 9l-5 6"/>`),
+    link: SVG(`<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`),
+    pip: SVG(`<path d="M21 11V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h5"/><rect x="13" y="13" width="8" height="6" rx="1.5" fill="currentColor"/>`),
+    gear: SVG(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3 1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8 1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>`),
     back10: SVG(`<path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v4.5h4.5"/><text x="12" y="15.6" text-anchor="middle" font-size="7.4" font-weight="700" fill="currentColor" stroke="none">10</text>`),
     fwd10: SVG(`<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.5h-4.5"/><text x="12" y="15.6" text-anchor="middle" font-size="7.4" font-weight="700" fill="currentColor" stroke="none">10</text>`),
   };
@@ -47,13 +50,89 @@ const DongRunPlayer = (() => {
   const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify(prefs)); } catch (_) {} };
   const B_MIN = 20, B_MAX = 150; // kecerahan 20%–150%
 
+  // v94: pemain VK sebagai SERVER UTAMA dengan kawalan DongRun sendiri.
+  // Iframe VK dimuat dengan js_api=1 dan dikawal lewat VK.VideoPlayer (https://dev.vk.ru/en/widgets/video).
+  // Objek `v` meniru elemen <video> (paused/currentTime/duration/volume/muted/play()/pause()/event) supaya seluruh UI & gestur
+  // di bawah dipakai semula tanpa ubahan. VK tiada API kecepatan/kualiti → baris itu disembunyikan.
+  async function makeVK(host, o) {
+    let u;
+    try { u = new URL(o.url, location.href); } catch (_) { throw new Error("URL VK tidak sah"); }
+    if (!u.searchParams.has("js_api")) u.searchParams.set("js_api", "1");
+    if (!u.searchParams.has("autoplay")) u.searchParams.set("autoplay", "1");
+    let ok = false;
+    for (const base of [u.origin, "https://vk.ru", "https://vk.com"]) {
+      try { await load(base + "/js/api/videoplayer.js"); if (window.VK && VK.VideoPlayer) { ok = true; break; } } catch (_) {}
+    }
+    if (!ok) throw new Error("API VK tidak dapat dimuat");
+
+    const $p = document.createElement("div");
+    $p.style.cssText = "position:absolute;inset:0;background:#000;overflow:hidden";
+    const fr = document.createElement("iframe");
+    fr.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-presentation");
+    fr.allow = "autoplay; fullscreen; picture-in-picture; encrypted-media"; fr.allowFullscreen = true;
+    fr.referrerPolicy = "strict-origin-when-cross-origin";
+    fr.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;background:#000";
+    fr.src = u.href;
+    $p.appendChild(fr); host.appendChild($p);
+    const P = VK.VideoPlayer(fr);
+
+    const ev = document.createElement("div"), emit = (n) => ev.dispatchEvent(new Event(n));
+    let st = "unstarted", time = 0, dur = 0, vol = 1, muted = false, ready = false, lastTick = Date.now();
+    const sync = (s) => {
+      if (!s || typeof s !== "object") return;
+      if (typeof s.state === "string") st = s.state;
+      if (isFinite(s.time)) { time = s.time; lastTick = Date.now(); }
+      if (s.duration > 0 && s.duration !== dur) { dur = s.duration; emit("durationchange"); }
+      if (isFinite(s.volume)) vol = s.volume;
+      if (typeof s.muted === "boolean") muted = s.muted;
+    };
+    const playing = (s) => { sync(s); st = "playing"; lastTick = Date.now(); emit("play"); emit("playing"); };
+    P.on("inited", (s) => { ready = true; sync(s); if (!dur) { try { dur = P.getDuration() || 0; } catch (_) {} } emit("loadedmetadata"); emit("durationchange"); emit("canplay"); });
+    P.on("started", playing);
+    P.on("resumed", playing);
+    P.on("paused", (s) => { sync(s); st = "paused"; emit("pause"); });
+    P.on("ended", (s) => { sync(s); st = "ended"; emit("pause"); emit("ended"); });
+    P.on("timeupdate", (s) => { sync(s); emit("timeupdate"); });
+    P.on("volumechange", (s) => { sync(s); emit("volumechange"); });
+    P.on("error", () => { st = "error"; v.error = new Error("VK: video tidak dapat dimainkan"); emit("error"); });
+    P.on("adStarted", () => emit("adstart"));
+    P.on("adCompleted", () => emit("adend"));
+    const now = () => (st === "playing" ? Math.min(dur || Infinity, time + (Date.now() - lastTick) / 1000) : time);
+    const tick = setInterval(() => { if (st === "playing") emit("timeupdate"); }, 250); // VK hanya hantar timeupdate jarang → ditokok sendiri supaya garis kemajuan licin
+
+    const v = {
+      error: null, style: fr.style, videoHeight: 0, buffered: { length: 0 }, playbackRate: 1,
+      addEventListener: (n, f, opt) => ev.addEventListener(n, f, opt),
+      removeEventListener: (n, f, opt) => ev.removeEventListener(n, f, opt),
+      setAttribute() {},
+      load() {},
+      play() { try { P.play(); } catch (_) {} return Promise.resolve(); },
+      pause() { try { P.pause(); } catch (_) {} },
+      get paused() { return st !== "playing"; },
+      get ended() { return st === "ended"; },
+      get readyState() { return ready ? 4 : 0; },
+      get duration() { return dur; },
+      get currentTime() { return now(); },
+      set currentTime(t) { time = Math.max(0, +t || 0); lastTick = Date.now(); try { P.seek(Math.floor(time)); } catch (_) {} emit("seeked"); emit("timeupdate"); },
+      get volume() { return vol; },
+      set volume(x) { vol = x; try { P.setVolume(x); } catch (_) {} emit("volumechange"); },
+      get muted() { return muted; },
+      set muted(m) { muted = !!m; try { m ? P.mute() : P.unmute(); } catch (_) {} emit("volumechange"); },
+    };
+    const art = { video: v, hls: null, destroy() { clearInterval(tick); try { P.destroy(); } catch (_) {} $p.remove(); } };
+    return { art, $p, v };
+  }
+
   /**
    * mount(box, { url, title, episode, hasPrev, hasNext, onPrev, onNext, onEnded, onBack, onError })
    * → { destroy(), toggleFs(), art }
    */
   async function mount(box, o) {
-    await load(VENDOR + "artplayer.min.js");
-    if (isHls(o.url)) await load(VENDOR + "hls.min.js").catch(() => {});
+    const vk = o.engine === "vk"; // v94: server utama = pemain VK (iframe) dengan kawalan sendiri
+    if (!vk) {
+      await load(VENDOR + "artplayer.min.js");
+      if (isHls(o.url)) await load(VENDOR + "hls.min.js").catch(() => {});
+    }
 
     // v54: ArtPlayer secara bawaan pause/play bila video disentuh (1 ketukan di mobile, klik di desktop) dan fullscreen bila dwi-klik.
     // Semua itu dimatikan: 1 ketukan = tunjuk/sorok kawalan; pause hanya lewat butang ⏸ atau double-tap tengah (diurus overlay di bawah).
@@ -87,7 +166,9 @@ const DongRunPlayer = (() => {
         else failOver(d);
       });
     };
-    const art = new Artplayer({
+    let vkk = null;
+    if (vk) { try { vkk = await makeVK(host, o); } catch (e) { host.remove(); throw e; } }
+    const art = vk ? vkk.art : new Artplayer({
       container: host,
       url: o.url,
       type: isHls(o.url) ? "m3u8" : "",
@@ -110,8 +191,8 @@ const DongRunPlayer = (() => {
       },
     });
 
-    const $p = art.template.$player;
-    const v = art.video;
+    const $p = vk ? vkk.$p : art.template.$player;
+    const v = vk ? vkk.v : art.video;
     v.setAttribute("webkit-playsinline", "");
     $p.classList.add("pl-root");
     // pengaman tambahan: klik yang sampai ke <video> tidak dibenarkan menjalankan toggle bawaan ArtPlayer
@@ -120,6 +201,7 @@ const DongRunPlayer = (() => {
 
     async function failOver(err) {
       if (dead) return;
+      if (vk) { note(false); try { console.warn("[DongRun] VK gagal:", o.url, err && err.message); } catch (_) {} o.onError && o.onError(err); return; }
       if (!proxied && o.url && !o.noProxy && (await streamReady())) {
         proxied = true; started = false;
         clearTimeout(stallT);
@@ -141,7 +223,7 @@ const DongRunPlayer = (() => {
       o.onError && o.onError(err);
     }
     // sumber yang "diam" (tiada metadata dalam 20 dtk) dianggap gagal juga
-    function arm() { clearTimeout(stallT); stallT = setTimeout(() => { if (!started && !dead) failOver(new Error("timeout")); }, 8000); } // v81: 20s → 12s (langsung) + 12s (laluan alternatif); dulu sampai 40s sebelum pindah server
+    function arm() { clearTimeout(stallT); stallT = setTimeout(() => { if (!started && !dead) failOver(new Error("timeout")); }, vk ? 15000 : 8000); } // v81: 20s → 12s (langsung) + 12s (laluan alternatif); dulu sampai 40s sebelum pindah server
 
     // ---------- UI ----------
     const ui = document.createElement("div");
@@ -150,11 +232,12 @@ const DongRunPlayer = (() => {
       <div class="pl-stage"></div>
       <div class="pl-shade"></div>
       <div class="pl-top pl-grp">
-        <button class="pl-ic pl-back" aria-label="Kembali">${IC.back}</button>
+        <button class="pl-ic pl-cb pl-back" aria-label="Kembali">${IC.back}</button>
         <div class="pl-title"><b>${esc(o.title)}</b>${o.episode !== "" && o.episode != null ? `<span>Episode ${esc(o.episode)}</span>` : ""}</div>
+        <img class="pl-brand" src="/img/logo.png" alt="DongRun" draggable="false">
         <div class="pl-tr">
-          <button class="pl-ic pl-lockbtn" aria-label="Kunci layar">${IC.lock}</button>
-          <button class="pl-chip pl-fitbtn" aria-label="Penuhkan skrin">Fill</button>
+          <button class="pl-ic pl-cb pl-linkbtn" aria-label="Salin pautan">${IC.link}</button>
+          <button class="pl-ic pl-cb pl-pipbtn" aria-label="Gambar dalam gambar">${IC.pip}</button>
         </div>
       </div>
       <div class="pl-side pl-left" data-k="b">
@@ -167,23 +250,21 @@ const DongRunPlayer = (() => {
       <div class="pl-rip pl-rr"><span>${IC.fwd10}</span><b>+10 dtk</b></div>
       <div class="pl-flash"></div>
       <div class="pl-spin"></div>
+      <div class="pl-mid pl-grp">
+        <button class="pl-ic pl-cb pl-prev" aria-label="Episode sebelumnya">${IC.prev}</button>
+        <button class="pl-ic pl-cb pl-play" aria-label="Putar / Jeda">${IC.play}</button>
+        <button class="pl-ic pl-cb pl-next" aria-label="Episode berikutnya">${IC.next}</button>
+      </div>
       <div class="pl-bot pl-grp">
-        <div class="pl-seek"><div class="pl-track"><b class="pl-buf"></b><b class="pl-fill"></b><em class="pl-knob"></em></div></div>
         <div class="pl-row">
-          <div class="pl-ctl">
-            <button class="pl-ic pl-play" aria-label="Putar / Jeda">${IC.play}</button>
-            <button class="pl-ic pl-b10" aria-label="Mundur 10 detik">${IC.back10}</button>
-            <button class="pl-ic pl-f10" aria-label="Maju 10 detik">${IC.fwd10}</button>
-            <span class="pl-time"><span class="pl-cur">00:00</span> / <span class="pl-dur">00:00</span></span>
-          </div>
+          <span class="pl-time"><span class="pl-cur">00:00</span><span class="pl-sl"> / </span><span class="pl-dur">00:00</span></span>
           <div class="pl-opts">
-            <button class="pl-ic pl-prev" aria-label="Episode sebelumnya">${IC.prev}</button>
-            <button class="pl-ic pl-next" aria-label="Episode berikutnya">${IC.next}</button>
-            <div class="pl-qwrap"><button class="pl-chip pl-q">Auto</button><div class="pl-menu" hidden></div></div>
-            <button class="pl-chip pl-spd" aria-label="Kecepatan">1x</button>
+            <button class="pl-ic pl-volbtn" aria-label="Senyap / bunyi">${IC.vol}</button>
+            <div class="pl-qwrap"><button class="pl-ic pl-gear" aria-label="Tetapan">${IC.gear}</button><div class="pl-menu" hidden></div></div>
             <button class="pl-ic pl-fsbtn" aria-label="Layar penuh">${IC.fsIn}</button>
           </div>
         </div>
+        <div class="pl-seek"><div class="pl-track"><b class="pl-buf"></b><b class="pl-fill"></b><em class="pl-knob"></em></div></div>
       </div>
       <div class="pl-mini"><i></i></div>
       <button class="pl-ic pl-unlock" aria-label="Buka kunci">${IC.unlock}</button>
@@ -265,8 +346,6 @@ const DongRunPlayer = (() => {
     seekEl.addEventListener("pointerup", endSeek);
     seekEl.addEventListener("pointercancel", endSeek);
     const seekBy = (sec) => { if (!v.duration) return; v.currentTime = clamp(v.currentTime + sec, 0, v.duration); paintTime(); };
-    $(".pl-b10").onclick = () => { seekBy(-10); toast("-10 dtk"); showUI(); };
-    $(".pl-f10").onclick = () => { seekBy(10); toast("+10 dtk"); showUI(); };
 
     // ---------- kecerahan & volume (bar tegak + swipe) ----------
     const sides = {
@@ -277,7 +356,7 @@ const DongRunPlayer = (() => {
       const s = sides[k], val = s.get(), pct = ((val - s.min) / (s.max - s.min)) * 100;
       s.el.querySelector("i").style.height = clamp(pct, 0, 100) + "%";
       s.el.querySelector(".pl-pct").textContent = val + "%";
-      if (k === "v") s.el.querySelector(".pl-sico").innerHTML = val === 0 ? IC.mute : IC.vol;
+      if (k === "v") { const ic = val === 0 ? IC.mute : IC.vol; s.el.querySelector(".pl-sico").innerHTML = ic; $(".pl-volbtn").innerHTML = ic; }
     };
     let sideT = null;
     const flashSide = (k) => { sides[k].el.classList.add("pl-adj"); clearTimeout(sideT); sideT = setTimeout(() => $$(".pl-side").forEach((x) => x.classList.remove("pl-adj")), 900); };
@@ -286,6 +365,11 @@ const DongRunPlayer = (() => {
     if (prefs.v != null) { v.volume = clamp(prefs.v / 100, 0, 1); }
     paintSide("b"); paintSide("v");
     v.addEventListener("volumechange", () => paintSide("v"));
+    $(".pl-volbtn").onclick = () => {
+      if (v.muted || v.volume === 0) { v.muted = false; if (v.volume === 0) v.volume = 0.5; }
+      else v.muted = true;
+      paintSide("v"); flashSide("v"); showUI();
+    };
 
     $$(".pl-side").forEach((el) => {
       const k = el.dataset.k, bar = el.querySelector(".pl-vbar");
@@ -309,6 +393,7 @@ const DongRunPlayer = (() => {
       el.classList.remove("go"); void el.offsetWidth; el.classList.add("go");
     };
     stage.addEventListener("pointerdown", (e) => {
+      if (menuOpen) closeMenu();
       stage.setPointerCapture(e.pointerId);
       const l = loc(e, stage);
       g = { x: l.x, y: l.y, t: Date.now(), zone: l.x / l.w, w: l.w, h: l.h, mode: null, base: null, from: v.currentTime };
@@ -360,44 +445,66 @@ const DongRunPlayer = (() => {
     stage.addEventListener("pointerup", gEnd);
     stage.addEventListener("pointercancel", () => { g = null; });
 
-    // ---------- kecepatan (satu chip, ketuk untuk ganti) ----------
-    const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
-    let si = 0;
-    $(".pl-spd").onclick = () => { si = (si + 1) % SPEEDS.length; v.playbackRate = SPEEDS[si]; $(".pl-spd").textContent = SPEEDS[si] + "x"; $(".pl-spd").classList.toggle("on", SPEEDS[si] !== 1); showUI(); };
-
-    // ---------- kualitas ----------
-    const qBtn = $(".pl-q"), menu = $(".pl-menu");
-    let curLevel = -1;
-    const closeMenu = () => { menu.hidden = true; menuOpen = false; };
+    // ---------- tetapan (gear): Kualiti · Kecepatan · Skala layar · Kunci layar ----------
+    const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
+    const gear = $(".pl-gear"), menu = $(".pl-menu");
+    let curLevel = -1, spd = 1, fit = false, page = "root", qText = "Auto", qMulti = false;
+    const spdTxt = (x) => (x === 1 ? "Normal" : x + "x");
+    function renderMenu() {
+      if (page === "q") {
+        const rows = (hls && hls.levels ? hls.levels : []).map((l, i) => ({ i, label: l.height ? l.height + "p" : Math.round(l.bitrate / 1000) + "k", h: l.height || 0 })).sort((a, b) => b.h - a.h || b.i - a.i);
+        menu.innerHTML = `<button data-go="root" class="pl-mh">‹ Kualiti</button><button data-l="-1" class="${curLevel < 0 ? "on" : ""}">Auto</button>` + rows.map((r) => `<button data-l="${r.i}" class="${curLevel === r.i ? "on" : ""}">${esc(r.label)}</button>`).join("");
+      } else if (page === "s") {
+        menu.innerHTML = `<button data-go="root" class="pl-mh">‹ Kecepatan</button>` + SPEEDS.map((x) => `<button data-s="${x}" class="${x === spd ? "on" : ""}">${spdTxt(x)}</button>`).join("");
+      } else {
+        menu.innerHTML = (vk ? "" : `<button data-go="q"><span>Kualiti</span><em>${esc(qText)}</em></button><button data-go="s"><span>Kecepatan</span><em>${spdTxt(spd)}</em></button><button data-act="fit"><span>Skala layar</span><em>${fit ? "Fill" : "Fit"}</em></button>`) + `<button data-act="lock"><span>Kunci layar</span></button>`;
+      }
+    }
+    const closeMenu = () => { menu.hidden = true; menuOpen = false; page = "root"; };
+    const openMenu = () => { page = "root"; renderMenu(); menu.hidden = false; menuOpen = true; showUI(true); };
     function updateQ() {
       if (hls && hls.levels && hls.levels.length) {
-        qBtn.textContent = hls.autoLevelEnabled || curLevel < 0
-          ? "Auto" : (hls.levels[curLevel].height ? hls.levels[curLevel].height + "p" : "Lv " + (curLevel + 1));
-      } else if (v.videoHeight) qBtn.textContent = v.videoHeight + "p";
-      qBtn.classList.toggle("static", !(hls && hls.levels && hls.levels.length > 1));
+        qText = hls.autoLevelEnabled || curLevel < 0 ? "Auto" : (hls.levels[curLevel] && hls.levels[curLevel].height ? hls.levels[curLevel].height + "p" : "Lv " + (curLevel + 1));
+      } else if (v.videoHeight) qText = v.videoHeight + "p";
+      qMulti = !!(hls && hls.levels && hls.levels.length > 1);
+      if (menuOpen) renderMenu();
     }
-    function buildLevels() {
-      if (!hls || hls.levels.length < 2) return updateQ();
-      const rows = hls.levels.map((l, i) => ({ i, label: l.height ? l.height + "p" : Math.round(l.bitrate / 1000) + "k", h: l.height || 0 })).sort((a, b) => b.h - a.h || b.i - a.i);
-      menu.innerHTML = [`<button data-l="-1" class="on">Auto</button>`].concat(rows.map((r) => `<button data-l="${r.i}">${esc(r.label)}</button>`)).join("");
-      updateQ();
-    }
+    function buildLevels() { updateQ(); }
     menu.addEventListener("click", (e) => {
-      const b = e.target.closest("button[data-l]"); if (!b || !hls) return;
-      curLevel = +b.dataset.l;
-      hls.currentLevel = curLevel; // -1 = auto
-      menu.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
-      closeMenu(); updateQ(); showUI();
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.dataset.go) {
+        if (b.dataset.go === "q" && !qMulti) { toast(v.videoHeight ? "Kualitas: " + v.videoHeight + "p" : "Hanya satu kualitas"); return; }
+        page = b.dataset.go; renderMenu(); return;
+      }
+      if (b.dataset.l != null) { if (!hls) return; curLevel = +b.dataset.l; hls.currentLevel = curLevel; closeMenu(); updateQ(); showUI(); return; }
+      if (b.dataset.s) { spd = +b.dataset.s; v.playbackRate = spd; page = "root"; renderMenu(); showUI(true); return; }
+      if (b.dataset.act === "fit") { fit = !fit; v.style.objectFit = fit ? "cover" : "contain"; toast(fit ? "Fill" : "Fit"); renderMenu(); showUI(true); return; }
+      if (b.dataset.act === "lock") { closeMenu(); setLock(true); }
     });
-    qBtn.addEventListener("click", () => {
-      if (!(hls && hls.levels.length > 1)) return toast(v.videoHeight ? "Kualitas: " + v.videoHeight + "p" : "Hanya satu kualitas");
-      menu.hidden = !menu.hidden; menuOpen = !menu.hidden; showUI(menuOpen);
-    });
+    gear.addEventListener("click", () => (menuOpen ? (closeMenu(), showUI()) : openMenu()));
     v.addEventListener("loadedmetadata", updateQ);
     v.addEventListener("resize", updateQ);
 
-    // ---------- fit / zoom ----------
-    $(".pl-fitbtn").onclick = () => { const on = v.style.objectFit !== "cover"; v.style.objectFit = on ? "cover" : "contain"; $(".pl-fitbtn").classList.toggle("on", on); toast(on ? "Fill" : "Fit"); showUI(); };
+    // ---------- pautan & gambar-dalam-gambar ----------
+    $(".pl-linkbtn").onclick = async () => {
+      const u = location.href;
+      try { await navigator.clipboard.writeText(u); toast("Pautan disalin"); }
+      catch (_) {
+        try { const t = document.createElement("textarea"); t.value = u; t.style.cssText = "position:fixed;opacity:0"; ui.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); toast("Pautan disalin"); }
+        catch (__) { toast("Gagal menyalin"); }
+      }
+      showUI();
+    };
+    const pipBtn = $(".pl-pipbtn");
+    if (!((document.pictureInPictureEnabled && v.requestPictureInPicture) || v.webkitSupportsPresentationMode)) pipBtn.hidden = true;
+    pipBtn.onclick = async () => {
+      try {
+        if (document.pictureInPictureElement) await document.exitPictureInPicture();
+        else if (v.requestPictureInPicture) await v.requestPictureInPicture();
+        else v.webkitSetPresentationMode("picture-in-picture");
+      } catch (_) { toast("PiP tidak tersedia"); }
+      showUI();
+    };
 
     // ---------- layar penuh WAJIB melintang ----------
     // 1) Fullscreen API + screen.orientation.lock("landscape")  (Android / desktop)
@@ -459,7 +566,6 @@ const DongRunPlayer = (() => {
       if (on) { closeMenu(); ui.classList.remove("pl-show"); ui.classList.add("pl-unl"); setTimeout(() => ui.classList.remove("pl-unl"), IDLE); toast("Layar dikunci"); }
       else { showUI(); toast("Kunci dibuka"); }
     };
-    $(".pl-lockbtn").onclick = () => setLock(true);
     $(".pl-unlock").onclick = () => setLock(false);
 
     // ---------- papan kekunci ----------
@@ -472,12 +578,18 @@ const DongRunPlayer = (() => {
     };
     document.addEventListener("keydown", onKey);
 
+    // iklan VK: lapisan kawalan dilepaskan supaya iklan boleh disentuh / dilangkau
+    if (vk) {
+      v.addEventListener("adstart", () => { ui.style.pointerEvents = "none"; ui.classList.remove("pl-show"); });
+      v.addEventListener("adend", () => { ui.style.pointerEvents = ""; showUI(); });
+    }
     syncPlay(); paintTime(); updateQ();
     v.play().catch(() => showUI()); // autoplay mungkin diblokir → tampil kontrol
 
     return {
       art,
       host,
+      engine: o.engine || "art",
       isFs,
       toggleFs,
       destroy() {

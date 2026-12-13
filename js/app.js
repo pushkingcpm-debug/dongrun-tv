@@ -21,7 +21,7 @@
   function closeMini() { if (!mini) return; const m = mini; mini = null; try { m.pl.destroy(); } catch (_) {} m.box.remove(); }
   function floatPlayer() {
     const pl = livePlayer;
-    if (!pl || !pl.host || !mini && (!pl.art.video || pl.art.video.paused)) return;
+    if (!pl || !pl.host || pl.engine === "vk" || !mini && (!pl.art.video || pl.art.video.paused)) return; // VK = iframe, dipindah akan dimuat semula → tiada mini
     livePlayer = null;
     if (pl.isFs()) pl.toggleFs();
     const v = pl.art.video, box = document.createElement("div");
@@ -1055,7 +1055,10 @@
         try { Object.keys(localStorage).filter((k) => k.startsWith("dr:rs:") && JSON.parse(localStorage.getItem(k) || "{}").u === url).forEach((k) => localStorage.removeItem(k)); } catch (_) {} // v89: link mati jangan dipakai lagi
         frozen = true; badUrls.add(url); // v79: kunci nama server supaya "DR N" yang gagal tidak berpindah ke server lain
         // v81: mesej "Server DR N gagal … Cek sebab · Salin" dibuang — pindah ke server seterusnya secara senyap
-        const ni = servers.findIndex((s) => !failed.has(s.url));
+        // v91: bila gagal, cuba server berlabel HD (720p/1080p) dulu, baru ikut urutan biasa
+        const hd = (u) => { const n = parseInt(qOf(u), 10) || 0; return n >= 720 ? n : 0; };
+        const next1 = servers.filter((s) => !failed.has(s.url)).sort((a, b) => hd(b.url) - hd(a.url))[0];
+        const ni = next1 ? servers.indexOf(next1) : -1;
         if (ni < 0) return allFailed();
         const sel = document.getElementById("srvSel"); if (sel) { sel.innerHTML = srvOpts(); sel.value = String(ni); } // v79: tanda ✕ pada yang gagal
         syncSrv(); trackSwitch(servers[ni].url); setSource(servers[ni].url);
@@ -1069,11 +1072,11 @@
         playerBox.querySelector(".p-blocked")?.remove();
         playerBox.classList.remove("is-art");
         const o = document.getElementById("openSrc"); if (o) { o.href = url; o.hidden = false; }
-        if (DongRunPlayer.isDirect(url)) {
+        if (DongRunPlayer.isDirect(url) || Sanka.isVK(url)) {
           playerBox.classList.add("is-art");
           const id = ++nav2;
           DongRunPlayer.mount(playerBox, {
-            url, title, episode: epNo, hasPrev: !!prev, hasNext: !!next[0],
+            url, engine: Sanka.isVK(url) ? "vk" : undefined, title, episode: epNo, hasPrev: !!prev, hasNext: !!next[0],
             onPrev: () => prev && goEp(prev), onNext: () => next[0] && goEp(next[0]),
             onEnded: () => { if (mini) return; if (S.autoNext() && next[0]) goNext(); },
             onBack: () => (history.length > 1 ? history.back() : (location.hash = "#/")),
@@ -1122,7 +1125,7 @@
           .then((j) => { if (j && j.ok && j.url) { (window.DR_REFS = window.DR_REFS || {})[j.url] = j.ref || ""; try { localStorage.setItem(ck, JSON.stringify({ u: j.url, r: j.ref || "", t: Date.now() })); } catch (_) {} return j.url; } return null; })
           .catch(() => null);
       };
-      const resolveEach = servers.filter((x) => !DongRunPlayer.isDirect(x.url)).slice(0, 5).map((x) => resolveOne(x.url));
+      const resolveEach = servers.filter((x) => !DongRunPlayer.isDirect(x.url) && !Sanka.isVK(x.url)).slice(0, 5).map((x) => resolveOne(x.url));
       const resolveP = Promise.all(resolveEach).then((l) => l.filter(Boolean));
       // v83: fail langsung dari /api/resolve naik SERTA-MERTA bila siap — tak lagi menunggu pencarian sumber kembar (boleh sampai >10s)
       const normU = (arr) => [...new Set((arr || []).map((u) => Sanka.fixStream(R.fixUrl(u))).filter(Boolean))];
@@ -1130,7 +1133,7 @@
       const twinP = API.extraServers(epSlug, title, epNo).catch(() => []).then(normU).catch(() => []);
       // v61: terus buka server pertama (tiada skrin tunggu); fail langsung dari sumber kembar menyusul & naik taraf senyap di bawah
       // v85: tiada lagi tukar player di tengah jalan. Kalau server pertama cuma iframe, tunggu fail langsung (maks 4s) SEBELUM papar apa-apa.
-      let holding = servers.length > 0 && !DongRunPlayer.isDirect(servers[0].url) && resolveEach.length > 0;
+      let holding = servers.length > 0 && !DongRunPlayer.isDirect(servers[0].url) && !Sanka.isVK(servers[0].url) && resolveEach.length > 0; // v92: VK = server utama, terus dibuka tanpa tunggu
       if (holding) document.getElementById("player").insertAdjacentHTML("afterbegin", R.loading("Menyediakan video…"));
       else if (servers.length) setSource(servers[0].url);
       // v54: belajar server mana yang jalan di peranti ini → host yang ditinggalkan <25 dtk dianggap gagal, yang dipilih manual dianggap baik

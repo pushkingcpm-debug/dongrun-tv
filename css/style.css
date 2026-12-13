@@ -875,3 +875,59 @@ body[data-mode="home"] .app{display:flow-root}
 .pf-cm-t b{display:block;font-size:14px}
 .pf-cm-t p{margin:4px 0;font-size:13.5px;line-height:1.4;word-break:break-word}
 .pf-cm-t small{color:var(--dim);font-size:11.5px}
+
+/* v92 — pemain server utama (DR) bergaya pemain VK: bulatan gelap, logo DongRun di tengah atas, butang besar di tengah,
+   masa + senyap/tetapan/skrin penuh di bawah, garis kemajuan nipis di tepi bawah. */
+.pl-root{--pl-big:64px}
+.pl-root.pl-fs{--pl-big:78px}
+.pl-shade{background:linear-gradient(rgba(0,0,0,.55),transparent 24%,transparent 58%,rgba(0,0,0,.72))}
+.pl-cb{background:rgba(24,24,26,.58);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.pl-cb:active{background:rgba(70,70,74,.7)}
+.pl-top{gap:8px}
+.pl-tr{gap:8px;margin-left:auto}
+.pl-tr [hidden]{display:none}
+.pl-brand{position:absolute;left:50%;top:calc(6px + env(safe-area-inset-top,0px) + var(--pl-ic) / 2);transform:translate(-50%,-50%);height:calc(var(--pl-ic) * .56);width:auto;pointer-events:none;opacity:.95;clip-path:inset(0 0 8% 0);filter:drop-shadow(0 1px 3px rgba(0,0,0,.6))}
+.art-host.pl-hrot .pl-brand{top:calc(10px + var(--pl-ic) / 2)}
+.pl-title{display:none}
+.pl-root.pl-fs .pl-title{display:block;margin-left:2px}
+.pl-root.pl-fs .pl-brand{display:none}
+
+/* butang tengah: ⏮ ▶/⏸ ⏭ (⏮⏭ hanya di layar penuh) */
+.pl-mid{position:absolute;left:0;right:0;top:0;bottom:0;display:flex;align-items:center;justify-content:center;gap:30px;transform:none}
+.pl-ui .pl-mid.pl-grp,.pl-ui.pl-show .pl-mid.pl-grp{pointer-events:none}
+.pl-mid .pl-ic{pointer-events:none}
+.pl-show .pl-mid .pl-ic{pointer-events:auto}
+.pl-mid .pl-play{width:var(--pl-big);height:var(--pl-big);border:1px solid rgba(255,255,255,.1);background:rgba(24,24,26,.66)}
+.pl-mid .pl-play svg{width:46%;height:46%}
+.pl-mid .pl-prev,.pl-mid .pl-next{width:calc(var(--pl-big) * .66);height:calc(var(--pl-big) * .66)}
+.pl-mid .pl-prev svg,.pl-mid .pl-next svg{width:50%;height:50%}
+.pl-wait .pl-mid{opacity:0!important}
+.pl-flash{display:none}
+
+/* bawah: tanpa panel kaca */
+.pl-bot{left:0;right:0;bottom:0;padding:0 0 env(safe-area-inset-bottom,0px);border:0;border-radius:0;background:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+.pl-row{padding:0 calc(10px + env(safe-area-inset-right,0px)) 0 calc(14px + env(safe-area-inset-left,0px));min-height:34px}
+.pl-time{margin-left:0;font-size:calc(var(--pl-fs) + 2px);font-weight:700;letter-spacing:.2px}
+.pl-time .pl-cur,.pl-time .pl-dur{min-width:0;font-size:inherit}
+.pl-time .pl-sl,.pl-time .pl-dur{opacity:.65;font-weight:600}
+.pl-opts{gap:2px}
+.pl-opts .pl-ic{width:calc(var(--pl-ic) + 2px)}
+.pl-opts .pl-ic svg{width:62%;height:62%}
+.pl-seek{height:20px;padding:0 calc(6px + env(safe-area-inset-right,0px)) 0 calc(6px + env(safe-area-inset-left,0px))}
+.pl-track{height:3px;border-radius:2px;background:rgba(255,255,255,.3);transition:height .15s}
+.pl-seek:active .pl-track{height:5px}
+.pl-fill{background:#fff}
+.pl-knob{width:11px;height:11px;margin:-5.5px 0 0 -5.5px;box-shadow:0 0 0 3px rgba(255,255,255,.28)}
+.pl-mini i{background:#fff}
+
+/* menu tetapan */
+.pl-menu{bottom:calc(100% + 6px);right:0;min-width:170px;max-height:220px;padding:6px;border-radius:14px;background:rgba(24,24,26,.94);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.12);box-shadow:0 8px 26px rgba(0,0,0,.5)}
+.pl-menu button{display:flex;align-items:center;justify-content:space-between;gap:16px;border-radius:9px;white-space:nowrap}
+.pl-menu button:active{background:rgba(255,255,255,.12)}
+.pl-menu button em{font-style:normal;opacity:.65;font-size:calc(var(--pl-fs) - 1px)}
+.pl-menu button.on{color:#fff;font-weight:700}
+.pl-menu button.on::after{content:"✓";margin-left:auto}
+.pl-menu .pl-mh{opacity:.7;font-weight:600;border-bottom:1px solid rgba(255,255,255,.1);border-radius:0;margin-bottom:2px}
+.pl-qwrap{position:relative}
+.pl-menu{min-width:148px;padding:4px}
+.pl-menu button{padding:6px 10px}
