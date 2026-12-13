@@ -7,8 +7,8 @@ const PRIVATE = /^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const isM3u8 = (u, ct) => /\.m3u8(\?|#|$)/i.test(u) || /mpegurl/i.test(ct || "");
-function rewriteM3u8(text, base, self) {
-  const wrap = (u) => { try { return self + "?u=" + encodeURIComponent(new URL(u, base).href); } catch (_) { return u; } };
+function rewriteM3u8(text, base, self, refQ = "") {
+  const wrap = (u) => { try { return self + "?u=" + encodeURIComponent(new URL(u, base).href) + refQ; } catch (_) { return u; } };
   return text.split(/\r?\n/).map((ln) => {
     if (!ln.trim()) return ln;
     if (ln.startsWith("#")) return ln.replace(/URI="([^"]+)"/g, (_, u) => `URI="${wrap(u)}"`);
@@ -28,9 +28,10 @@ module.exports = async (req, res) => {
   const range = req.headers.range;
   const self = "/api/stream";
   // sebahagian host mahu Referer-nya sendiri, sebahagian menolak; sebahagian mahu Origin
-  // v65: sebahagian URL hasil resolver senplay terikat pada Referer senplay.web.id → dicuba juga (atau ikut ?ref=)
+  // v71: ?ref=<origin> (pilihan) → dicuba sebagai Referer/Origin tambahan; tiada lagi nilai lalai senplay
   let ref = ""; try { ref = q.ref ? new URL(String(q.ref)).origin : ""; } catch (_) {}
-  const variants = [{ Referer: t.origin + "/", Origin: t.origin }, {}, { Referer: t.origin + "/" }, { Referer: (ref || "https://senplay.web.id") + "/", Origin: ref || "https://senplay.web.id" }];
+  const variants = [{ Referer: t.origin + "/", Origin: t.origin }, {}, { Referer: t.origin + "/" }];
+  if (ref) variants.unshift({ Referer: ref + "/", Origin: ref }); // v71: ref dari /api/resolve (hos embed) dicuba dahulu
   // v65: /api/stream?u=<url>&dbg=1 → laporan JSON (status & jenis tiap varian Referer) tanpa mengalirkan video, untuk cari punca "Mencuba laluan alternatif…"
   if (q.dbg) {
     const rows = [];
@@ -60,7 +61,7 @@ module.exports = async (req, res) => {
         if (!/^#EXTM3U/.test(txt.trimStart())) continue;
         res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
         res.setHeader("Cache-Control", "no-store");
-        res.status(200).send(rewriteM3u8(txt, r.url || t.href, self));
+        res.status(200).send(rewriteM3u8(txt, r.url || t.href, self, ref ? "&ref=" + encodeURIComponent(ref) : ""));
         return;
       }
       res.statusCode = r.status;

@@ -468,9 +468,7 @@
   // ---------- BROWSE / GENRE / SEARCH ----------
   const BROWSE_TABS = [
     { key: "latest", label: "Terbaru" }, { key: "ongoing", label: "Ongoing" }, { key: "completed", label: "Tamat" }, { key: "movie", label: "Movie" },
-    { key: "hub-popular", label: "Popular" }, { key: "hub-latest", label: "Donghub" }, { key: "hub-genre", label: "Genre Donghub", href: "#/genre-hub" },
-    { key: "dhv-latest", label: "Donghive" }, { key: "dhv-popular", label: "Donghive Popular" }, { key: "axn-latest", label: "AnimeXin" }, { key: "axn-popular", label: "AnimeXin Popular" },
-    { key: "otk-latest", label: "Otakudesu" }, { key: "otk-ongoing", label: "Otakudesu Ongoing" }, { key: "asu-latest", label: "Animasu" }, { key: "asu-ongoing", label: "Animasu Ongoing" }, { key: "wnb-latest", label: "Winbu" }, { key: "wnb-popular", label: "Winbu Popular" },
+    { key: "hub-popular", label: "Popular" }, { key: "hub-latest", label: "Donghua Baru" }, { key: "hub-genre", label: "Genre Donghub", href: "#/genre-hub" },
     { key: "az", label: "A–Z", href: "#/az/A" },
     { key: "anime", label: "Anime" }, { key: "anime-completed", label: "Anime Tamat" },
     { key: "anime-list", label: "Daftar Anime" }, { key: "kuindo-latest", label: "Anime Baru" }, { key: "kuindo-popular", label: "Anime Popular" }, { key: "kuindo-movie", label: "Anime Movie" }, { key: "anime-genre", label: "Genre Anime", href: "#/genre-anime" }, { key: "anime-jadwal", label: "Jadwal Anime", href: "#/schedule?s=anime" },
@@ -522,7 +520,7 @@
     page = Math.max(1, parseInt(page || "1", 10));
     setTab("explore"); mode("");
     const head = `${R.pageHead("Jelajah")}${R.chips(BROWSE_TABS, (t) => t.key === cat, tabHref, "scroll")}`;
-    if (cat === "anime" || cat === "anime-completed" || cat === "anime-list" || cat === "hub-popular" || cat === "hub-latest" || cat === "movie" || cat.startsWith("kuindo-") || cat.startsWith("dhv-") || cat.startsWith("axn-") || /^(otk|asu|wnb)-/.test(cat)) { // katalog Anime: auto-load sampai habis
+    if (cat === "anime" || cat === "anime-completed" || cat === "anime-list" || cat === "hub-popular" || cat === "hub-latest" || cat === "movie" || cat.startsWith("kuindo-")) { // katalog Anime: auto-load sampai habis
       app.innerHTML = head + infiniteShell;
       infiniteList((p) => API.list(cat, p), EMPTY_MSG[cat]);
       return;
@@ -1007,6 +1005,18 @@
         if (mini) return closeMini();
         if (id !== nav2) return;
         failed.add(url); // v57: pindah senyap, cuba setiap server sekali
+        try { // v69: tunjuk sebab (host + alasan) + pautan diagnosa, supaya jelas kenapa Server 1 (ArtPlayer) tak dipakai
+          const lf = JSON.parse(localStorage.getItem("dr:lastfail") || "null");
+          const why = lf && lf.u === url ? lf.e : "gagal diputar";
+          const hint = document.querySelector(".w-hint");
+          let el = document.getElementById("failInfo");
+          if (!el && hint) { el = document.createElement("p"); el.id = "failInfo"; el.className = "muted w-hint"; hint.after(el); }
+          if (el) {
+            const n = servers.findIndex((x) => x.url === url) + 1;
+            el.innerHTML = `Server ${n} gagal (${R.esc(new URL(url).host)} · ${R.esc(String(why).slice(0, 60))}). <a class="lnk" target="_blank" rel="noopener" href="/api/stream?u=${encodeURIComponent(url)}&dbg=1">Cek sebab</a> · <a class="lnk" href="#" id="failCopy">Salin</a>`;
+            el.querySelector("#failCopy").onclick = (ev) => { ev.preventDefault(); try { navigator.clipboard.writeText(url + " | " + why); toast("Disalin"); } catch (_) {} };
+          }
+        } catch (_) {}
         const ni = servers.findIndex((s) => !failed.has(s.url));
         if (ni < 0) return allFailed();
         const sel = document.getElementById("srvSel"); if (sel) sel.value = String(ni);
@@ -1059,9 +1069,9 @@
       // supaya ArtPlayer terus jadi Server 1, bukan iframe dahulu kemudian bertukar.
       // v63: embed (iframe) → minta /api/resolve cari fail langsung (.m3u8/.mp4); berjaya → naik jadi Server ArtPlayer, gagal → kekal iframe
       const RBASE = String(window.DR_PROXY || "").replace(/\/+$/, "");
-      const resolveP = Promise.all(servers.filter((x) => !DongRunPlayer.isDirect(x.url) && !isBlocked(x.url)).slice(0, 3).map((x) =>
+      const resolveP = Promise.all(servers.filter((x) => !DongRunPlayer.isDirect(x.url) && !isBlocked(x.url)).slice(0, 5).map((x) =>
         fetch(RBASE + "/api/resolve?u=" + encodeURIComponent(x.url), { signal: AbortSignal.timeout(12000) })
-          .then((r) => (r.ok ? r.json() : null)).then((j) => (j && j.ok && j.url ? j.url : null)).catch(() => null))).then((l) => l.filter(Boolean));
+          .then((r) => (r.ok ? r.json() : null)).then((j) => { if (j && j.ok && j.url) { (window.DR_REFS = window.DR_REFS || {})[j.url] = j.ref || ""; return j.url; } return null; }).catch(() => null))).then((l) => l.filter(Boolean));
       const moreP = Promise.all([API.extraServers(epSlug, title, epNo).catch(() => []), resolveP]).then(([a, b]) => [...new Set([...b, ...a].map((u) => Sanka.fixStream(R.fixUrl(u))).filter(Boolean))]).catch(() => []);
       // v61: terus buka server pertama (tiada skrin tunggu); fail langsung dari sumber kembar menyusul & naik taraf senyap di bawah
       if (servers.length && !curUrl) setSource(servers[picked ? +document.getElementById("srvSel").value : 0].url);

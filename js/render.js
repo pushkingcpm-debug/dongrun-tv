@@ -242,7 +242,7 @@ const DongRunRender = (() => {
   function error(msg = "Terjadi kesalahan saat memuat data.") {
     const m = String(msg || ""), tech = !m || TECH.test(m);
     if (tech && m) console.warn("[DongRun]", m);
-    return `<div class="state"><h3>Belum bisa dimuat</h3><p>${esc(tech ? "Server sumber sedang sibuk atau koneksi lambat. Tekan Coba lagi — biasanya langsung jalan." : m)}</p><button class="btn btn-ghost" onclick="window.dispatchEvent(new Event('dr:retry'))">Coba lagi</button></div>`;
+    return `<div class="state"><h3>Belum bisa dimuat</h3><p>${esc(tech ? "Server sumber sedang sibuk atau koneksi lambat. Tekan Coba lagi — biasanya langsung jalan." : m)}</p>${tech && m ? `<p class="muted" style="font-size:11px;opacity:.7">${esc(m.slice(0, 90))}</p>` : ""}<button class="btn btn-ghost" onclick="window.dispatchEvent(new Event('dr:retry'))">Coba lagi</button></div>`;
   }
   function pager(page, hasMore, prev, next) {
     return `

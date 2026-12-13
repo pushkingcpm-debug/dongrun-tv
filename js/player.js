@@ -67,7 +67,7 @@ const DongRunPlayer = (() => {
     const BASE = String((typeof window !== "undefined" && window.DR_PROXY) || "").replace(/\/+$/, "");
     let streamOk;
     const streamReady = () => streamOk || (streamOk = fetch(BASE + "/api/stream?probe=1", { cache: "no-store" }).then((r) => r.status === 204).catch(() => false));
-    const viaProxy = (u) => BASE + "/api/stream?u=" + encodeURIComponent(u);
+    const viaProxy = (u) => { const rf = (window.DR_REFS || {})[u]; return BASE + "/api/stream?u=" + encodeURIComponent(u) + (rf ? "&ref=" + encodeURIComponent(rf) : ""); };
     const note = (ok) => { try { window.Sanka && Sanka.noteServer && Sanka.noteServer(o.url, ok); } catch (_) {} };
     let curSrc = o.url, proxied = false, started = false, dead = false, stallT = null;
 

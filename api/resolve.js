@@ -1,7 +1,9 @@
 // v63 — Vercel function: /api/resolve?u=<url halaman embed> → {ok, url, kind, via}
 // Ambil halaman embed dari sisi server, cari URL video langsung (.m3u8 / .mp4) lalu pulangkan supaya pemain DongRun
 // (ArtPlayer) boleh main terus tanpa iframe/iklan. Hos yang tak dikenali → {ok:false} dan app jatuh balik ke iframe.
-// Tiada hos yang dikodkan keras kecuali Dailymotion (API metadata awam). Tambah pengurai khusus dalam HOSTS bila perlu.
+// v71: pengekstrak stream SENDIRI (tanpa bergantung resolver pihak ketiga). HOSTS = pengurai khusus per hos (Dailymotion, OK.ru,
+// Blogger, Streamtape, Mp4Upload); hos lain (StreamWish/Filemoon/VidHide dll. yang membungkus JS dgn p.a.c.k.e.r) diurus oleh generic().
+// Tambah hos baharu: letak objek { test: /regex hos/, async run(u) { …; return { url, kind: "hls"|"file", via, ref? } } } dalam HOSTS.
 const UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
 const PRIVATE = /^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|\[)/i;
 const cache = new Map(); // url → { t, v }
@@ -66,11 +68,90 @@ const HOSTS = [
   },
 ];
 
+const unesc = (t) => String(t).replace(/&quot;/g, '"').replace(/&#34;/g, '"').replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/\\u0026/g, "&").replace(/\\\//g, "/");
+const b64 = (t) => { try { return Buffer.from(String(t), "base64").toString("utf8"); } catch (_) { return ""; } };
+
+HOSTS.push(
+  { // Krakenfiles: /view/<id>/file.html atau /embed-video/<id> → halaman embed berisi <source src="//…"> / data-src
+    test: /(^|\.)krakenfiles\.com$/i,
+    async run(u) {
+      const id = (u.pathname.match(/\/(?:view|embed-video)\/([A-Za-z0-9]+)/) || [])[1];
+      if (!id) return null;
+      for (const page of [u.origin + "/embed-video/" + id, u.origin + "/view/" + id + "/file.html"]) {
+        const html = await get(page, u.origin + "/");
+        if (!html) continue;
+        const src = (html.match(/<source[^>]+src=["']([^"']+)["']/i) || html.match(/data-src-url=["']([^"']+)["']/i) || [])[1];
+        const hit = src ? { url: new URL(unesc(src), page).href, kind: /\.m3u8/i.test(src) ? "hls" : "file" } : (findMedia(html) || findMedia(unpack(html)));
+        if (hit) return { ...hit, via: "krakenfiles", ref: u.origin };
+      }
+      return null;
+    },
+  },
+  { // Pixeldrain: /u/<id> atau /api/file/<id> → fail langsung (menyokong Range)
+    test: /(^|\.)pixeldrain\.(com|net|dev)$/i,
+    async run(u) {
+      const id = (u.pathname.match(/\/(?:u|api\/file)\/([A-Za-z0-9_-]+)/) || [])[1];
+      return id ? { url: u.origin + "/api/file/" + id, kind: "file", via: "pixeldrain", ref: u.origin } : null;
+    },
+  },
+  { // OK.ru: <div data-options="{…flashvars:{metadata:'{…hlsManifestUrl…}'}}">
+    test: /(^|\.)(ok\.ru|odnoklassniki\.ru)$/i,
+    async run(u) {
+      const html = await get(u.href, u.origin + "/");
+      const m = html.match(/data-options="([^"]+)"/);
+      if (!m) return null;
+      try {
+        const opt = JSON.parse(unesc(m[1]));
+        const meta = typeof opt.flashvars.metadata === "string" ? JSON.parse(opt.flashvars.metadata) : opt.flashvars.metadata;
+        const hls = meta.hlsMasterPlaylistUrl || meta.hlsManifestUrl || meta.ondemandHls;
+        if (hls) return { url: hls, kind: "hls", via: "ok.ru", ref: u.origin };
+        const vids = (meta.videos || []).filter((v) => v.url);
+        const order = ["full", "hd", "sd", "low", "lowest", "mobile"];
+        vids.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+        if (vids[0]) return { url: vids[0].url, kind: "file", via: "ok.ru", ref: u.origin };
+      } catch (_) {}
+      return null;
+    },
+  },
+  { // Blogger video: VIDEO_CONFIG = {"streams":[{"play_url":"…","format_id":22}]}
+    test: /(^|\.)blogger\.com$/i,
+    async run(u) {
+      const html = await get(u.href, "https://www.blogger.com/");
+      const urls = [...html.matchAll(/"play_url"\s*:\s*"([^"]+)"/g)].map((x) => unesc(x[1].replace(/\\u003d/g, "=").replace(/\\u0026/g, "&")));
+      return urls[0] ? { url: urls[0], kind: "file", via: "blogger" } : null;
+    },
+  },
+  { // Streamtape: innerHTML = '//streamtape.com/get_video?id=…' + ('xcdb…').substring(N)
+    test: /(^|\.)(streamtape\.[a-z]+|strtape\.[a-z]+|tapecontent\.net|shavetape\.[a-z]+)$/i,
+    async run(u) {
+      const html = await get(u.href, u.origin + "/");
+      const all = [...html.matchAll(/getElementById\(['"](?:ideoooolink|robotlink|norobotlink)['"]\)\.innerHTML\s*=\s*([^;]+);/g)].map((x) => x[1]);
+      for (const expr of all.reverse()) {
+        const m = expr.match(/['"](\/\/[^'"]+)['"]\s*\+\s*\(?\s*['"]([^'"]*)['"]\s*\)?\.substring\((\d+)\)/);
+        if (m) return { url: "https:" + m[1] + m[2].substring(+m[3]), kind: "file", via: "streamtape", ref: u.origin };
+      }
+      return null;
+    },
+  },
+  { // Mp4Upload: player.src({type:"video/mp4",src:"https://…/video.mp4"}) — fail menolak tanpa Referer hos → ref dipulangkan
+    test: /(^|\.)mp4upload\.com$/i,
+    async run(u) {
+      const html = await get(u.href, u.origin + "/");
+      const hit = findMedia(html) || findMedia(unpack(html));
+      return hit ? { ...hit, via: "mp4upload", ref: u.origin } : null;
+    },
+  },
+);
+
 async function generic(u, depth = 0) {
   const html = await get(u.href, u.origin + "/");
   if (!html) return null;
-  const hit = findMedia(html) || findMedia(unpack(html));
-  if (hit) return { ...hit, via: "page" };
+  let hit = findMedia(html) || findMedia(unpack(html));
+  if (!hit) { // URL disembunyikan sebagai atob("…") / <source src>
+    const decoded = [...html.matchAll(/atob\(\s*["']([A-Za-z0-9+\/=]{20,})["']\s*\)/g)].map((x) => b64(x[1])).join("\n");
+    hit = (decoded && findMedia(decoded)) || findMedia([...html.matchAll(/<(?:source|video)[^>]+src=["']([^"']+)["']/gi)].map((x) => { try { return new URL(unesc(x[1]), u.href).href; } catch (_) { return ""; } }).join("\n"));
+  }
+  if (hit) return { ...hit, via: "page", ref: u.origin };
   if (depth < 1) { // satu lapis iframe bersarang
     const fr = html.match(/<iframe[^>]+src=["']([^"']+)["']/i);
     if (fr) { try { const n = new URL(fr[1].replace(/&amp;/g, "&"), u.href); if (/^https?:$/.test(n.protocol) && !PRIVATE.test(n.hostname)) return generic(n, depth + 1); } catch (_) {} }
@@ -95,7 +176,7 @@ module.exports = async (req, res) => {
     if (h) r = await h.run(u);
     if (!r) r = await generic(u);
   } catch (_) {}
-  const v = r && r.url ? { ok: true, url: r.url, kind: r.kind, via: r.via } : { ok: false };
+  const v = r && r.url ? { ok: true, url: r.url, kind: r.kind, via: r.via, ref: r.ref || u.origin } : { ok: false };
   if (cache.size > 300) cache.clear();
   cache.set(u.href, { t: Date.now(), v: v.ok ? v : { ok: false } });
   res.status(200).json(v);
